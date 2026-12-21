@@ -217,10 +217,11 @@ class ItemWidget(QWidget):
     def eventFilter(self, obj, event):
         # 子控件（图标按钮 / 名称 / 次数）会吃掉鼠标事件，这里拦截按下与移动，达到阈值即发起拖拽
         if event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.LeftButton:
-            self._drag_start = event.position().toPoint()
+            self._drag_start = obj.mapTo(self, event.position().toPoint())
         elif event.type() == QEvent.Type.MouseMove and (event.buttons() & Qt.LeftButton) \
                 and getattr(self, "_drag_start", None):
-            if (event.position().toPoint() - self._drag_start).manhattanLength() >= QApplication.startDragDistance():
+            cur = obj.mapTo(self, event.position().toPoint())
+            if (cur - self._drag_start).manhattanLength() >= QApplication.startDragDistance():
                 self._start_drag()
         return False
 
@@ -229,6 +230,11 @@ class ItemWidget(QWidget):
         mime = QMimeData()
         mime.setData(ITEM_MIME, str(self.row["id"]).encode())
         drag.setMimeData(mime)
+        # 拖拽预览：整卡快照跟随鼠标，热点对准按下处
+        pix = self.grab()
+        drag.setPixmap(pix)
+        hotspot = getattr(self, "_drag_start", None) or QPoint(pix.width() // 2, pix.height() // 2)
+        drag.setHotSpot(hotspot)
         drag.exec(Qt.MoveAction)
 
     def mouseDoubleClickEvent(self, event):
@@ -293,6 +299,73 @@ class TitleBar(QWidget):
             self.window().showNormal()
         else:
             self.window().showMaximized()
+
+
+# ---------------------------------------------------------------- 拖放目标
+class DropTabBar(QTabBar):
+    """顶部分组横条：接受内部条目拖放，松手即移动到命中分组。"""
+
+    def __init__(self, on_drop, parent=None):
+        super().__init__(parent)
+        self._on_drop = on_drop
+        self.setAcceptDrops(True)
+
+    @staticmethod
+    def _is_item(event):
+        return event.mimeData().hasFormat(ITEM_MIME)
+
+    def dragEnterEvent(self, event):
+        if self._is_item(event):
+            event.acceptProposedAction()
+
+    def dragMoveEvent(self, event):
+        if self._is_item(event):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        if self._is_item(event):
+            self._on_drop(self, event)
+            event.acceptProposedAction()
+
+
+class DropList(QListWidget):
+    """左侧标签竖栏：接受内部条目拖放，松手即移动到命中标签。
+    QListWidget 的拖放事件投递到 viewport，这里同时覆盖本体与 viewport。"""
+
+    def __init__(self, on_drop, parent=None):
+        super().__init__(parent)
+        self._on_drop = on_drop
+        self.setAcceptDrops(True)
+        self.viewport().setAcceptDrops(True)
+        self.viewport().installEventFilter(self)
+
+    @staticmethod
+    def _is_item(event):
+        return event.mimeData().hasFormat(ITEM_MIME)
+
+    def _accept(self, event):
+        if not self._is_item(event):
+            return False
+        if event.type() == QEvent.Type.Drop:
+            self._on_drop(self, event)
+        event.acceptProposedAction()
+        return True
+
+    def eventFilter(self, obj, event):
+        if obj is self.viewport() and event.type() in (
+                QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop):
+            if self._accept(event):
+                return True
+        return super().eventFilter(obj, event)
+
+    def dragEnterEvent(self, event):
+        self._accept(event)
+
+    def dragMoveEvent(self, event):
+        self._accept(event)
+
+    def dropEvent(self, event):
+        self._accept(event)
 
 
 # ---------------------------------------------------------------- 主窗口
@@ -413,11 +486,10 @@ class EStartWindow(QMainWindow):
         body.setSpacing(6)
 
         # 分组一级（顶部横向条）
-        self.group_bar = QTabBar()
+        self.group_bar = DropTabBar(self._accept_item_drop)
         self.group_bar.setObjectName("groupBar")
         self.group_bar.setExpanding(False)
         self.group_bar.setMouseTracking(True)
-        self.group_bar.setAcceptDrops(True)
         self.group_bar.currentChanged.connect(self._on_group_changed)
         self.group_bar.setContextMenuPolicy(Qt.CustomContextMenu)
         self.group_bar.customContextMenuRequested.connect(self._group_menu)
@@ -427,13 +499,11 @@ class EStartWindow(QMainWindow):
         main.setSpacing(6)
 
         # 标签二级（左侧竖向栏）
-        self.tag_list = QListWidget()
+        self.tag_list = DropList(self._accept_item_drop)
         self.tag_list.setObjectName("tagList")
         self.tag_list.setFixedWidth(GROUP_WIDTH)
         self.tag_list.setMouseTracking(True)
         self.tag_list.viewport().setMouseTracking(True)
-        self.tag_list.setAcceptDrops(True)
-        self.tag_list.viewport().setAcceptDrops(True)
         self.tag_list.currentItemChanged.connect(self._on_tag_changed)
         self.tag_list.itemEntered.connect(self._on_tag_list_hover)
         self.tag_list.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -812,15 +882,6 @@ class EStartWindow(QMainWindow):
         if not isinstance(obj, QWidget):
             return super().eventFilter(obj, event)
         et = event.type()
-        # 内部条目拖拽：目标为顶部分组横条 / 左侧标签竖栏
-        if obj is self.group_bar or obj is self.tag_list or obj is self.tag_list.viewport():
-            if et in (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop):
-                mime = event.mimeData()
-                if mime.hasFormat(ITEM_MIME):
-                    if et == QEvent.Type.Drop:
-                        self._accept_item_drop(obj, event)
-                    event.acceptProposedAction()
-                return super().eventFilter(obj, event)
         if et in (QMouseEvent.Type.MouseMove, QMouseEvent.Type.MouseButtonPress,
                   QMouseEvent.Type.MouseButtonRelease):
             pos = obj.mapTo(self, event.position().toPoint())
