@@ -185,6 +185,10 @@ class ItemWidget(QWidget):
                 self.count.setAlignment(Qt.AlignCenter)
                 lay.addWidget(self.count)
 
+        for child in (self.btn, self.name, getattr(self, "count", None)):
+            if child is not None:
+                child.installEventFilter(self)
+
     def _tip(self) -> str:
         tip = self.row["name"]
         if self.row["note"]:
@@ -208,6 +212,19 @@ class ItemWidget(QWidget):
             return
         if (event.position().toPoint() - self._drag_start).manhattanLength() < QApplication.startDragDistance():
             return
+        self._start_drag()
+
+    def eventFilter(self, obj, event):
+        # 子控件（图标按钮 / 名称 / 次数）会吃掉鼠标事件，这里拦截按下与移动，达到阈值即发起拖拽
+        if event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.LeftButton:
+            self._drag_start = event.position().toPoint()
+        elif event.type() == QEvent.Type.MouseMove and (event.buttons() & Qt.LeftButton) \
+                and getattr(self, "_drag_start", None):
+            if (event.position().toPoint() - self._drag_start).manhattanLength() >= QApplication.startDragDistance():
+                self._start_drag()
+        return False
+
+    def _start_drag(self):
         drag = QDrag(self)
         mime = QMimeData()
         mime.setData(ITEM_MIME, str(self.row["id"]).encode())
@@ -293,7 +310,7 @@ class EStartWindow(QMainWindow):
         # 功能开关持久化
         self.view_mode = self.db.get_setting("view_mode", "grid")
         self.show_count = self.db.get_setting("show_count", "0") == "1"
-        self.hover_group = self.db.get_setting("hover_group", "0") == "1"
+        self.hover_tag = self.db.get_setting("hover_tag", self.db.get_setting("hover_group", "0")) == "1"
         self.autohide = self.db.get_setting("autohide", "0") == "1"
         self.topmost = self.db.get_setting("topmost", "0") == "1"
         self.autostart = self.db.get_setting("autostart", "0") == "1"
@@ -307,7 +324,7 @@ class EStartWindow(QMainWindow):
         self._resize_mouse = None
         self._hover_timer = QTimer(self)
         self._hover_timer.setSingleShot(True)
-        self._hover_timer.timeout.connect(self._activate_hover_group)
+        self._hover_timer.timeout.connect(self._activate_hover_tag)
         self._autohide_timer = QTimer(self)
         self._autohide_timer.setInterval(160)
 
@@ -416,7 +433,9 @@ class EStartWindow(QMainWindow):
         self.tag_list.setMouseTracking(True)
         self.tag_list.viewport().setMouseTracking(True)
         self.tag_list.setAcceptDrops(True)
+        self.tag_list.viewport().setAcceptDrops(True)
         self.tag_list.currentItemChanged.connect(self._on_tag_changed)
+        self.tag_list.itemEntered.connect(self._on_tag_list_hover)
         self.tag_list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tag_list.customContextMenuRequested.connect(self._tag_menu)
         main.addWidget(self.tag_list)
@@ -641,22 +660,23 @@ class EStartWindow(QMainWindow):
         else:
             self.status.setText("未检测到 Everything，已过滤内置条目")
 
-    def _on_group_bar_hover(self, index: int):
-        if not self.hover_group or index < 0:
+    def _on_tag_list_hover(self, item):
+        if not self.hover_tag or item is None:
             return
-        self._hover_target = self.group_bar.tabData(index)
+        self._hover_target = item.data(Qt.UserRole)
         self._hover_timer.start(200)
 
-    def _activate_hover_group(self):
-        gid = getattr(self, "_hover_target", None)
-        if gid is None or gid == self.current_group_id:
+    def _activate_hover_tag(self):
+        tid = getattr(self, "_hover_target", None)
+        if tid is None or tid == self.current_tag_id:
             return
-        self.current_group_id = gid
-        for i in range(self.group_bar.count()):
-            if self.group_bar.tabData(i) == gid:
-                self.group_bar.setCurrentIndex(i)
+        self.current_tag_id = tid
+        for i in range(self.tag_list.count()):
+            it = self.tag_list.item(i)
+            if it.data(Qt.UserRole) == tid:
+                self.tag_list.setCurrentItem(it)
                 break
-        self.refresh_tags()
+        self.refresh_links()
 
     # ------------------------------------------------------------ 拖拽
     def dragEnterEvent(self, event: QDragEnterEvent):
@@ -801,9 +821,6 @@ class EStartWindow(QMainWindow):
                         self._accept_item_drop(obj, event)
                     event.acceptProposedAction()
                 return super().eventFilter(obj, event)
-        if obj is self.group_bar and et == QMouseEvent.Type.MouseMove:
-            idx = self.group_bar.tabAt(event.position().toPoint())
-            self._on_group_bar_hover(idx)
         if et in (QMouseEvent.Type.MouseMove, QMouseEvent.Type.MouseButtonPress,
                   QMouseEvent.Type.MouseButtonRelease):
             pos = obj.mapTo(self, event.position().toPoint())
@@ -1118,9 +1135,9 @@ class EStartWindow(QMainWindow):
         act_auto.setChecked(self.autostart)
         act_auto.triggered.connect(self._apply_autostart)
 
-        act_hover = menu.addAction("悬停切换分组")
+        act_hover = menu.addAction("悬停切换标签")
         act_hover.setCheckable(True)
-        act_hover.setChecked(self.hover_group)
+        act_hover.setChecked(self.hover_tag)
         act_hover.triggered.connect(self._toggle_hover)
 
         act_count = menu.addAction("显示运行次数")
@@ -1157,8 +1174,8 @@ class EStartWindow(QMainWindow):
         self.db.set_setting("autohide", "1" if checked else "0")
 
     def _toggle_hover(self, checked: bool):
-        self.hover_group = checked
-        self.db.set_setting("hover_group", "1" if checked else "0")
+        self.hover_tag = checked
+        self.db.set_setting("hover_tag", "1" if checked else "0")
 
     def _toggle_show_count(self, checked: bool):
         self.show_count = checked
