@@ -34,7 +34,7 @@ QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.Yes)
 win.new_tag()
 tags = win.db.list_tags(gid)
 check("新建标签数量 +1", len(tags) == 1, f"tags={len(tags)}")
-check("标签栏新增一页", win.tag_bar.count() == 2, f"bar={win.tag_bar.count()}")
+check("标签栏新增一项", win.tag_list.count() == 2, f"bar={win.tag_list.count()}")
 check("当前选中新标签", win.current_tag_id == tags[0]["id"])
 
 # 2. 重名拦截
@@ -67,7 +67,7 @@ check("删标签后条目归入未分组", row["tag_id"] is None)
 
 # 6. 反复切换标签 / 分组 / 视图，无游离顶层窗
 for _ in range(6):
-    win.tag_bar.setCurrentIndex(0)
+    win.tag_list.setCurrentItem(win.tag_list.item(0))
     app.processEvents()
 for _ in range(3):
     win._toggle_view()

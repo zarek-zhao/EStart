@@ -10,8 +10,11 @@ import ctypes.wintypes as wintypes
 import os
 import sys
 
-from PySide6.QtCore import Qt, QSize, QRect, Signal, QPoint, QTimer, QUrl
-from PySide6.QtGui import QAction, QIcon, QDragEnterEvent, QDropEvent, QMouseEvent, QCursor
+from PySide6.QtCore import Qt, QSize, QRect, Signal, QPoint, QTimer, QUrl, QEvent, QMimeData
+from PySide6.QtGui import (
+    QAction, QIcon, QDragEnterEvent, QDropEvent, QDragMoveEvent, QMouseEvent,
+    QCursor, QDrag,
+)
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QInputDialog, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMainWindow, QMenu, QGridLayout, QWidget, QScrollArea,
@@ -31,8 +34,9 @@ ICON_SIZE = 28
 ITEM_WIDTH = 60   # 条目固定基准宽度，流式布局按此宽度折行（对齐 Lucy 4 列）
 H_GAP = 4          # 水平间距
 V_GAP = 6          # 垂直间距
-GROUP_WIDTH = 88  # 左侧分组栏宽度
+GROUP_WIDTH = 88  # 左侧标签二级竖栏宽度
 RESIZE_EDGE = 8   # 无边框窗口边缘缩放判定宽度（像素）
+ITEM_MIME = "application/x-estart-item"  # 内部条目拖拽自定义 MIME
 EDGE_LEFT, EDGE_RIGHT, EDGE_TOP, EDGE_BOTTOM = 1, 2, 4, 8
 
 # 全局热键：默认 Ctrl+Alt+Space
@@ -193,6 +197,22 @@ class ItemWidget(QWidget):
 
     def _load_icon(self) -> QIcon:
         return icons.icon_for(self.row["target"], self.row["kind"], self.row["icon_loc"])
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._drag_start = event.position().toPoint()
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if not (event.buttons() & Qt.LeftButton) or not getattr(self, "_drag_start", None):
+            return
+        if (event.position().toPoint() - self._drag_start).manhattanLength() < QApplication.startDragDistance():
+            return
+        drag = QDrag(self)
+        mime = QMimeData()
+        mime.setData(ITEM_MIME, str(self.row["id"]).encode())
+        drag.setMimeData(mime)
+        drag.exec(Qt.MoveAction)
 
     def mouseDoubleClickEvent(self, event):
         self.doubleClicked.emit(self.row)
@@ -371,29 +391,38 @@ class EStartWindow(QMainWindow):
         toolbar.addWidget(self.gear_btn)
         root.addLayout(toolbar)
 
-        # 主体：分组侧栏 + 右侧
-        body = QHBoxLayout()
+        # 主体：纵向 —— 顶部分组一级横条，下方标签二级竖栏 + 条目网格（层级：分组 → 标签 → 条目）
+        body = QVBoxLayout()
         body.setSpacing(6)
 
-        self.group_list = QListWidget()
-        self.group_list.setObjectName("groupList")
-        self.group_list.setFixedWidth(GROUP_WIDTH)
-        self.group_list.setMouseTracking(True)
-        self.group_list.viewport().setMouseTracking(True)
-        self.group_list.currentItemChanged.connect(self._on_group_changed)
-        self.group_list.itemEntered.connect(self._on_group_hover)
-        self.group_list.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.group_list.customContextMenuRequested.connect(self._group_menu)
-        body.addWidget(self.group_list)
+        # 分组一级（顶部横向条）
+        self.group_bar = QTabBar()
+        self.group_bar.setObjectName("groupBar")
+        self.group_bar.setExpanding(False)
+        self.group_bar.setMouseTracking(True)
+        self.group_bar.setAcceptDrops(True)
+        self.group_bar.currentChanged.connect(self._on_group_changed)
+        self.group_bar.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.group_bar.customContextMenuRequested.connect(self._group_menu)
+        body.addWidget(self.group_bar)
+
+        main = QHBoxLayout()
+        main.setSpacing(6)
+
+        # 标签二级（左侧竖向栏）
+        self.tag_list = QListWidget()
+        self.tag_list.setObjectName("tagList")
+        self.tag_list.setFixedWidth(GROUP_WIDTH)
+        self.tag_list.setMouseTracking(True)
+        self.tag_list.viewport().setMouseTracking(True)
+        self.tag_list.setAcceptDrops(True)
+        self.tag_list.currentItemChanged.connect(self._on_tag_changed)
+        self.tag_list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tag_list.customContextMenuRequested.connect(self._tag_menu)
+        main.addWidget(self.tag_list)
 
         right = QVBoxLayout()
         right.setSpacing(6)
-        self.tag_bar = QTabBar()
-        self.tag_bar.setExpanding(False)
-        self.tag_bar.currentChanged.connect(self._on_tag_changed)
-        self.tag_bar.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.tag_bar.customContextMenuRequested.connect(self._tag_menu)
-        right.addWidget(self.tag_bar)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -408,7 +437,8 @@ class EStartWindow(QMainWindow):
         self.grid_host.customContextMenuRequested.connect(self._empty_menu)
         scroll.setWidget(self.grid_host)
         right.addWidget(scroll, 1)
-        body.addLayout(right, 1)
+        main.addLayout(right, 1)
+        body.addLayout(main, 1)
         root.addLayout(body, 1)
 
         # 状态栏
@@ -445,11 +475,14 @@ class EStartWindow(QMainWindow):
         QToolButton#ghostBtn {{ background:{t['btn']}; color:{t['icon']}; border:0; border-radius:7px;
             padding:7px 9px; font-size:13px; }}
         QToolButton#ghostBtn:hover {{ background:{t['btn_hover']}; }}
-        QListWidget#groupList {{ background:{t['panel']}; border:1px solid {t['line']}; border-radius:8px;
+        QListWidget#tagList {{ background:{t['panel']}; border:1px solid {t['line']}; border-radius:8px;
             padding:4px; outline:0; }}
-        QListWidget#groupList::item {{ padding:5px 7px; border-radius:6px; color:{t['fg_sub']}; }}
-        QListWidget#groupList::item:hover {{ background:{t['nav_hover']}; }}
-        QListWidget#groupList::item:selected {{ background:{t['accent']}; color:{t['accent_text']}; font-weight:600; }}
+        QListWidget#tagList::item {{ padding:5px 7px; border-radius:6px; color:{t['fg_sub']}; }}
+        QListWidget#tagList::item:hover {{ background:{t['nav_hover']}; }}
+        QListWidget#tagList::item:selected {{ background:{t['accent']}; color:{t['accent_text']}; font-weight:600; }}
+        QTabBar#groupBar {{ background:transparent; }}
+        QTabBar#groupBar::tab {{ padding:7px 12px; color:{t['fg_soft']}; font-size:12px; border:0; }}
+        QTabBar#groupBar::tab:selected {{ color:{t['accent']}; font-weight:700; }}
         QTabBar {{ background:transparent; }}
         QTabBar::tab {{ padding:7px 12px; color:{t['fg_soft']}; font-size:12px; border:0; }}
         QTabBar::tab:selected {{ color:{t['accent']}; font-weight:700; }}
@@ -487,31 +520,33 @@ class EStartWindow(QMainWindow):
             self.current_group_id = self.db.add_group("常用软件")
 
     def refresh_groups(self):
-        self.group_list.blockSignals(True)
-        self.group_list.clear()
+        self.group_bar.blockSignals(True)
+        while self.group_bar.count():
+            self.group_bar.removeTab(0)
         for g in self.db.list_groups():
-            item = QListWidgetItem(g["name"])
-            item.setData(Qt.UserRole, g["id"])
+            idx = self.group_bar.addTab(g["name"])
+            self.group_bar.setTabData(idx, g["id"])
             count = len(self.db.list_links(group_id=g["id"]))
-            item.setToolTip(f"{count} 项")
-            self.group_list.addItem(item)
+            self.group_bar.setTabToolTip(idx, f"{count} 项")
             if g["id"] == self.current_group_id:
-                self.group_list.setCurrentItem(item)
-        self.group_list.blockSignals(False)
-        if self.group_list.currentRow() < 0 and self.group_list.count():
-            self.group_list.setCurrentRow(0)
-            self.current_group_id = self.group_list.currentItem().data(Qt.UserRole)
+                self.group_bar.setCurrentIndex(idx)
+        self.group_bar.blockSignals(False)
+        if self.group_bar.currentIndex() < 0 and self.group_bar.count():
+            self.group_bar.setCurrentIndex(0)
+            self.current_group_id = self.group_bar.tabData(0)
 
     def refresh_tags(self):
-        self.tag_bar.blockSignals(True)
-        while self.tag_bar.count():
-            self.tag_bar.removeTab(0)
-        self.tag_bar.addTab("全部")
+        self.tag_list.blockSignals(True)
+        self.tag_list.clear()
+        all_item = QListWidgetItem("全部")
+        all_item.setData(Qt.UserRole, None)
+        self.tag_list.addItem(all_item)
         if self.current_group_id is not None:
             for t in self.db.list_tags(self.current_group_id):
-                self.tag_bar.addTab(t["name"])
-                self.tag_bar.setTabData(self.tag_bar.count() - 1, t["id"])
-        self.tag_bar.blockSignals(False)
+                item = QListWidgetItem(t["name"])
+                item.setData(Qt.UserRole, t["id"])
+                self.tag_list.addItem(item)
+        self.tag_list.blockSignals(False)
         self.current_tag_id = None
         self.refresh_links()
 
@@ -578,17 +613,17 @@ class EStartWindow(QMainWindow):
         self.keyword = text.strip()
         self.refresh_links()
 
-    def _on_group_changed(self, current, _previous):
-        if current is None:
+    def _on_group_changed(self, index: int):
+        if index < 0:
             return
-        self.current_group_id = current.data(Qt.UserRole)
+        self.current_group_id = self.group_bar.tabData(index)
         self.refresh_tags()
 
-    def _on_tag_changed(self, index: int):
-        if index <= 0:
+    def _on_tag_changed(self, current, _previous):
+        if current is None:
             self.current_tag_id = None
         else:
-            self.current_tag_id = self.tag_bar.tabData(index)
+            self.current_tag_id = current.data(Qt.UserRole)
         self.refresh_links()
 
     def _toggle_view(self):
@@ -606,10 +641,10 @@ class EStartWindow(QMainWindow):
         else:
             self.status.setText("未检测到 Everything，已过滤内置条目")
 
-    def _on_group_hover(self, item):
-        if not self.hover_group or item is None:
+    def _on_group_bar_hover(self, index: int):
+        if not self.hover_group or index < 0:
             return
-        self._hover_target = item.data(Qt.UserRole)
+        self._hover_target = self.group_bar.tabData(index)
         self._hover_timer.start(200)
 
     def _activate_hover_group(self):
@@ -617,10 +652,9 @@ class EStartWindow(QMainWindow):
         if gid is None or gid == self.current_group_id:
             return
         self.current_group_id = gid
-        for i in range(self.group_list.count()):
-            it = self.group_list.item(i)
-            if it.data(Qt.UserRole) == gid:
-                self.group_list.setCurrentItem(it)
+        for i in range(self.group_bar.count()):
+            if self.group_bar.tabData(i) == gid:
+                self.group_bar.setCurrentIndex(i)
                 break
         self.refresh_tags()
 
@@ -758,6 +792,18 @@ class EStartWindow(QMainWindow):
         if not isinstance(obj, QWidget):
             return super().eventFilter(obj, event)
         et = event.type()
+        # 内部条目拖拽：目标为顶部分组横条 / 左侧标签竖栏
+        if obj is self.group_bar or obj is self.tag_list or obj is self.tag_list.viewport():
+            if et in (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop):
+                mime = event.mimeData()
+                if mime.hasFormat(ITEM_MIME):
+                    if et == QEvent.Type.Drop:
+                        self._accept_item_drop(obj, event)
+                    event.acceptProposedAction()
+                return super().eventFilter(obj, event)
+        if obj is self.group_bar and et == QMouseEvent.Type.MouseMove:
+            idx = self.group_bar.tabAt(event.position().toPoint())
+            self._on_group_bar_hover(idx)
         if et in (QMouseEvent.Type.MouseMove, QMouseEvent.Type.MouseButtonPress,
                   QMouseEvent.Type.MouseButtonRelease):
             pos = obj.mapTo(self, event.position().toPoint())
@@ -1129,19 +1175,20 @@ class EStartWindow(QMainWindow):
         self.apply_theme()
 
     def _group_menu(self, pos: QPoint):
-        item = self.group_list.itemAt(pos)
+        tab = self.group_bar.tabAt(pos)
         menu = QMenu(self)
         act_new = menu.addAction("新建分组")
         act_rename = menu.addAction("重命名分组")
         act_delete = menu.addAction("删除分组")
-        act_rename.setEnabled(item is not None)
-        act_delete.setEnabled(item is not None)
+        act_rename.setEnabled(tab >= 0)
+        act_delete.setEnabled(tab >= 0)
         act_new.triggered.connect(self.new_group)
-        if item is not None:
-            gid = item.data(Qt.UserRole)
-            act_rename.triggered.connect(lambda: self.rename_group(gid, item.text()))
+        if tab >= 0:
+            gid = self.group_bar.tabData(tab)
+            gname = self.group_bar.tabText(tab)
+            act_rename.triggered.connect(lambda: self.rename_group(gid, gname))
             act_delete.triggered.connect(lambda: self.delete_group(gid))
-        menu.exec(self.group_list.mapToGlobal(pos))
+        menu.exec(self.group_bar.mapToGlobal(pos))
 
     def new_group(self):
         name, ok = QInputDialog.getText(self, "新建分组", "分组名（场景名）：")
@@ -1186,19 +1233,19 @@ class EStartWindow(QMainWindow):
 
     # ------------------------------------------------------------ 标签（场景内二级分类）
     def _tag_menu(self, pos: QPoint):
-        tab = self.tag_bar.tabAt(pos)
+        item = self.tag_list.itemAt(pos)
         menu = QMenu(self)
         act_new = menu.addAction("新建标签")
         act_new.triggered.connect(self.new_tag)
-        if tab is not None and tab > 0:
-            tid = self.tag_bar.tabData(tab)
-            tname = self.tag_bar.tabText(tab)
+        if item is not None and item.data(Qt.UserRole) is not None:
+            tid = item.data(Qt.UserRole)
+            tname = item.text()
             menu.addSeparator()
             act_ren = menu.addAction("重命名标签")
             act_ren.triggered.connect(lambda: self.rename_tag(tid, tname))
             act_del = menu.addAction("删除标签")
             act_del.triggered.connect(lambda: self.delete_tag(tid))
-        menu.exec(self.tag_bar.mapToGlobal(pos))
+        menu.exec(self.tag_list.mapToGlobal(pos))
 
     def new_tag(self):
         if self.current_group_id is None:
@@ -1212,9 +1259,10 @@ class EStartWindow(QMainWindow):
             return
         tid = self.db.add_tag(self.current_group_id, name)
         self.refresh_tags()
-        for i in range(self.tag_bar.count()):
-            if self.tag_bar.tabData(i) == tid:
-                self.tag_bar.setCurrentIndex(i)
+        for i in range(self.tag_list.count()):
+            it = self.tag_list.item(i)
+            if it.data(Qt.UserRole) == tid:
+                self.tag_list.setCurrentItem(it)
                 break
         self.status.setText(f"已新建标签「{name}」，可把应用拖到这里")
 
@@ -1378,9 +1426,33 @@ class EStartWindow(QMainWindow):
             self.db.update_link(row["id"], name=name.strip())
             self.refresh_links()
 
+    def _row_by_id(self, link_id):
+        for r in self.db.list_links():
+            if str(r["id"]) == str(link_id):
+                return r
+        return None
+
+    def _accept_item_drop(self, obj, event):
+        link_id = bytes(event.mimeData().data(ITEM_MIME)).decode()
+        row = self._row_by_id(link_id)
+        if row is None:
+            return
+        if obj is self.group_bar:
+            idx = self.group_bar.tabAt(event.position().toPoint())
+            gid = self.group_bar.tabData(idx)
+            if gid is not None:
+                self._move(row, gid)
+        else:
+            item = self.tag_list.itemAt(event.position().toPoint())
+            tid = item.data(Qt.UserRole) if item is not None else None
+            self._move_tag(row, tid)
+
     def _move(self, row, gid: int):
         self.db.move_link(row["id"], gid)
+        self.current_group_id = gid
+        self.current_tag_id = None
         self.refresh_groups()
+        self.refresh_tags()
         self.refresh_links()
 
     def _move_tag(self, row, tag_id):
