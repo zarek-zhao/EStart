@@ -1,0 +1,26 @@
+# ===== 产物区（打包输出，不入库） =====
+release/
+
+# ===== uTools 插件（已在独立仓库 UTools_plugins，本仓库不收录） =====
+utools/
+node_modules/
+
+# ===== 源码区中间目录 / 运行时数据（本机生成，不入库） =====
+source/build/
+source/data/
+source/assets/icons/
+
+# 数据库临时文件
+*.db-shm
+*.db-wal
+
+# ===== Python 缓存 =====
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# ===== 日志 / 临时 =====
+*.log
+*.tmp
+.DS_Store
