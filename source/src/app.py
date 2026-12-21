@@ -133,13 +133,17 @@ class FlowLayout(QLayout):
 # ---------------------------------------------------------------- 条目卡片
 class ItemWidget(QWidget):
     doubleClicked = Signal(object)
+    toggled = Signal(object)
     contextMenu = Signal(object, QPoint)
 
-    def __init__(self, row, parent=None, mode: str = "grid", show_count: bool = False):
+    def __init__(self, row, parent=None, mode: str = "grid", show_count: bool = False,
+                 multi: bool = False):
         super().__init__(parent)
         self.row = row
         self.mode = mode
         self.show_count = show_count
+        self.multi = multi
+        self.checked = False
         self.setToolTip(self._tip())
 
         self.btn = QToolButton()
@@ -203,11 +207,35 @@ class ItemWidget(QWidget):
         return icons.icon_for(self.row["target"], self.row["kind"], self.row["icon_loc"])
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.LeftButton and not self.multi:
             self._drag_start = event.position().toPoint()
         super().mousePressEvent(event)
 
+    def mouseReleaseEvent(self, event):
+        if self.multi and event.button() == Qt.LeftButton:
+            self.toggled.emit(self.row)
+            return
+        super().mouseReleaseEvent(event)
+
+    def set_multi(self, on: bool):
+        self.multi = on
+        self.set_checked(self.checked)
+
+    def set_checked(self, on: bool):
+        self.checked = on
+        self.setProperty("checked", "true" if on else "false")
+        if self.mode == "list":
+            self.setObjectName("listRowChecked" if on else "listRow")
+        else:
+            self.setObjectName("checkedItem" if on else "itemWidget")
+        # 动态属性 / 对象名变化需刷新样式表
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
+
     def mouseMoveEvent(self, event):
+        if self.multi:
+            return
         if not (event.buttons() & Qt.LeftButton) or not getattr(self, "_drag_start", None):
             return
         if (event.position().toPoint() - self._drag_start).manhattanLength() < QApplication.startDragDistance():
@@ -218,6 +246,11 @@ class ItemWidget(QWidget):
         # 子控件（图标按钮 / 名称 / 次数）会吃掉鼠标事件，这里拦截按下与移动，达到阈值即发起拖拽
         if event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.LeftButton:
             self._drag_start = obj.mapTo(self, event.position().toPoint())
+        elif self.multi and event.type() == QEvent.Type.MouseButtonRelease \
+                and event.button() == Qt.LeftButton:
+            # 多选态：单击卡片任意位置即切换勾选（不再拖拽 / 双击启动）
+            self.toggled.emit(self.row)
+            return True
         elif event.type() == QEvent.Type.MouseMove and (event.buttons() & Qt.LeftButton) \
                 and getattr(self, "_drag_start", None):
             cur = obj.mapTo(self, event.position().toPoint())
@@ -238,7 +271,8 @@ class ItemWidget(QWidget):
         drag.exec(Qt.MoveAction)
 
     def mouseDoubleClickEvent(self, event):
-        self.doubleClicked.emit(self.row)
+        if not self.multi:
+            self.doubleClicked.emit(self.row)
 
     def contextMenuEvent(self, event):
         self.contextMenu.emit(self.row, event.globalPos())
@@ -376,6 +410,8 @@ class EStartWindow(QMainWindow):
         self.current_group_id: int | None = None
         self.current_tag_id: int | None = None
         self.keyword = ""
+        self.multi_select = False
+        self.selected: set[int] = set()
 
         self.theme_name = self.db.get_setting("theme", "light")
         self.T = THEME_DARK if self.theme_name == "dark" else THEME_LIGHT
@@ -470,16 +506,54 @@ class EStartWindow(QMainWindow):
         self.group_btn.setObjectName("ghostBtn")
         self.group_btn.setToolTip("新建分组（场景）")
         self.group_btn.clicked.connect(self.new_group)
+        self.multi_btn = QToolButton()
+        self.multi_btn.setText("☑ 多选")
+        self.multi_btn.setObjectName("ghostBtn")
+        self.multi_btn.setToolTip("勾选条目，一键启动或存为方案")
+        self.multi_btn.clicked.connect(self._toggle_multi)
+        self.batch_btn = QToolButton()
+        self.batch_btn.setText("▶ 方案")
+        self.batch_btn.setObjectName("ghostBtn")
+        self.batch_btn.setToolTip("一键启动方案")
+        self.batch_btn.clicked.connect(self._open_batches_dialog)
         self.gear_btn = QToolButton()
         self.gear_btn.setText("⚙")
         self.gear_btn.setObjectName("ghostBtn")
         self.gear_btn.clicked.connect(self._open_gear_menu)
         toolbar.addWidget(self.search, 1)
         toolbar.addWidget(self.group_btn)
+        toolbar.addWidget(self.multi_btn)
+        toolbar.addWidget(self.batch_btn)
         toolbar.addWidget(self.view_btn)
         toolbar.addWidget(self.add_btn)
         toolbar.addWidget(self.gear_btn)
         root.addLayout(toolbar)
+
+        # 多选底部操作条（默认隐藏）
+        self.batch_bar = QWidget()
+        bar = QHBoxLayout(self.batch_bar)
+        bar.setContentsMargins(0, 0, 0, 0)
+        bar.setSpacing(8)
+        self.batch_count = QLabel("已选 0 项")
+        self.batch_run = QToolButton()
+        self.batch_run.setText("启动全部")
+        self.batch_run.setObjectName("primaryBtn")
+        self.batch_run.clicked.connect(self._run_selected)
+        self.batch_save = QToolButton()
+        self.batch_save.setText("存为方案")
+        self.batch_save.setObjectName("ghostBtn")
+        self.batch_save.clicked.connect(self._save_selection_as_batch)
+        self.batch_cancel = QToolButton()
+        self.batch_cancel.setText("取消")
+        self.batch_cancel.setObjectName("ghostBtn")
+        self.batch_cancel.clicked.connect(self._exit_multi)
+        bar.addWidget(self.batch_count)
+        bar.addStretch(1)
+        bar.addWidget(self.batch_run)
+        bar.addWidget(self.batch_save)
+        bar.addWidget(self.batch_cancel)
+        self.batch_bar.hide()
+        root.addWidget(self.batch_bar)
 
         # 主体：纵向 —— 顶部分组一级横条，下方标签二级竖栏 + 条目网格（层级：分组 → 标签 → 条目）
         body = QVBoxLayout()
@@ -598,6 +672,17 @@ class EStartWindow(QMainWindow):
         QMenu::item:hover, QMenu::item:selected {{ background:{t['accent_tint']}; color:{t['accent']}; }}
         QMenu::item:disabled {{ color:{t['fg_dim']}; }}
         QMenu::separator {{ height:1px; background:{t['line']}; margin:5px 8px; }}
+        QToolButton#dangerBtn {{ background:transparent; color:{t['err']}; border:0;
+            border-radius:7px; padding:7px 9px; font-size:12px; }}
+        QToolButton#dangerBtn:hover {{ background:{t['accent_tint']}; }}
+        QWidget#batchCard {{ background:{t['card']}; border:1px solid {t['line']}; border-radius:10px; }}
+        QWidget#batchCard:hover {{ border-color:{t['border']}; }}
+        QLabel#batchName {{ color:{t['fg']}; font-size:12px; font-weight:600; }}
+        QLabel#batchMeta {{ color:{t['fg_dim']}; font-size:11px; }}
+        QWidget#checkedItem, QWidget#listRowChecked {{ background:{t['accent_tint']};
+            border:1px solid {t['accent']}; border-radius:8px; }}
+        QListWidget#batchDetail {{ background:{t['panel']}; border:1px solid {t['line']};
+            border-radius:8px; outline:0; }}
         """
 
     # ------------------------------------------------------------ 数据刷新
@@ -672,10 +757,7 @@ class EStartWindow(QMainWindow):
 
         if self.view_mode == "list":
             for r in rows:
-                w = ItemWidget(r, parent=self.grid_host, mode="list",
-                               show_count=self.show_count)
-                w.doubleClicked.connect(self.open_item)
-                w.contextMenu.connect(self._item_menu)
+                w = self._make_item(r, parent=self.grid_host, mode="list")
                 w.show()
                 self.main_layout.addWidget(w)
             self.main_layout.addStretch(1)
@@ -685,10 +767,7 @@ class EStartWindow(QMainWindow):
             host = QWidget(self.grid_host)
             flow = FlowLayout(host, margin=6)
             for r in rows:
-                w = ItemWidget(r, parent=host, mode="grid",
-                               show_count=self.show_count)
-                w.doubleClicked.connect(self.open_item)
-                w.contextMenu.connect(self._item_menu)
+                w = self._make_item(r, parent=host, mode="grid")
                 flow.addWidget(w)
             self.main_layout.addWidget(host, 1)
             self.grid = flow
@@ -696,6 +775,380 @@ class EStartWindow(QMainWindow):
         self.grid_host.updateGeometry()
         self.grid_host.update()
         self.status.setText(f"就绪 · 共 {len(rows)} 项")
+
+    def _make_item(self, row, parent, mode: str) -> ItemWidget:
+        w = ItemWidget(row, parent=parent, mode=mode, show_count=self.show_count,
+                       multi=self.multi_select)
+        if self.multi_select:
+            w.toggled.connect(self._toggle_select)
+            w.set_checked(row["id"] in self.selected)
+        else:
+            w.doubleClicked.connect(self.open_item)
+        w.contextMenu.connect(self._item_menu)
+        return w
+
+    # ------------------------------------------------------------ 多选 / 批量启动
+    def _toggle_multi(self):
+        if self.multi_select:
+            self._exit_multi()
+        else:
+            self.multi_select = True
+            self.selected.clear()
+            self.multi_btn.setText("✓ 退出多选")
+            self._sync_batch_bar()
+            self.refresh_links()
+            self.status.setText("勾选要批量启动的条目，可一键启动或存为方案")
+
+    def _exit_multi(self):
+        self.multi_select = False
+        self.selected.clear()
+        self.multi_btn.setText("☑ 多选")
+        self._sync_batch_bar()
+        self.refresh_links()
+
+    def _toggle_select(self, row):
+        lid = row["id"]
+        if lid in self.selected:
+            self.selected.discard(lid)
+        else:
+            self.selected.add(lid)
+        self._sync_batch_bar()
+        self.refresh_links()
+
+    def _sync_batch_bar(self):
+        self.batch_bar.setVisible(self.multi_select)
+        self.batch_count.setText(f"已选 {len(self.selected)} 项")
+        self.batch_run.setEnabled(bool(self.selected))
+        self.batch_save.setEnabled(bool(self.selected))
+
+    def _run_selected(self):
+        self._run_links(list(self.selected))
+
+    def _run_links(self, ids: list[int]):
+        rows = [r for r in self.db.list_links() if r["id"] in ids]
+        if not rows:
+            self.status.setText("没有可启动的条目")
+            return
+        ok = fail = 0
+        for r in rows:
+            try:
+                launcher.open_link(r)
+                self.db.bump_hit(r["id"])
+                ok += 1
+            except Exception:
+                fail += 1
+        self.refresh_links()
+        self.status.setText(f"已启动 {ok} 个" + (f"，失败 {fail} 个" if fail else ""))
+
+    def _save_selection_as_batch(self):
+        if not self.selected:
+            self.status.setText("请先勾选条目")
+            return
+        self._open_batch_editor(None, preselect=list(self.selected))
+
+    # ------------------------------------------------------------ 方案（批量启动组）
+    def _group_name(self, gid) -> str:
+        if gid is None:
+            return "未分组"
+        g = self.db.conn.execute("SELECT name FROM groups WHERE id=?", (gid,)).fetchone()
+        return g["name"] if g else "未分组"
+
+    def _open_batches_dialog(self):
+        dlg = QDialog(self)
+        dlg.setWindowTitle("启动方案")
+        dlg.setMinimumWidth(400)
+        lay = QVBoxLayout(dlg)
+        lay.setSpacing(8)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setObjectName("scroll")
+        host = QWidget()
+        vbox = QVBoxLayout(host)
+        vbox.setSpacing(8)
+
+        def reload():
+            while vbox.count():
+                it = vbox.takeAt(0)
+                w = it.widget()
+                if w:
+                    w.deleteLater()
+            batches = self.db.list_batches()
+            if not batches:
+                hint = QLabel("还没有方案\n勾选多条条目后「存为方案」，下次一键启动")
+                hint.setObjectName("emptyHint")
+                hint.setAlignment(Qt.AlignCenter)
+                vbox.addWidget(hint)
+            for b in batches:
+                vbox.addWidget(self._batch_card(b, host, reload))
+            vbox.addStretch(1)
+
+        reload()
+        scroll.setWidget(host)
+        lay.addWidget(scroll, 1)
+
+        bar = QHBoxLayout()
+        bar.addStretch(1)
+        close_btn = QToolButton()
+        close_btn.setText("关闭")
+        close_btn.setObjectName("ghostBtn")
+        new_btn = QToolButton()
+        new_btn.setText("新建方案")
+        new_btn.setObjectName("primaryBtn")
+        close_btn.clicked.connect(dlg.reject)
+
+        def _open_new():
+            dlg.accept()
+            self._open_batch_editor(None)
+
+        new_btn.clicked.connect(_open_new)
+        bar.addWidget(close_btn)
+        bar.addWidget(new_btn)
+        lay.addLayout(bar)
+        dlg.exec()
+
+    def _batch_card(self, b, parent, reload) -> QWidget:
+        card = QWidget(parent)
+        card.setObjectName("batchCard")
+        row = QHBoxLayout(card)
+        row.setContentsMargins(8, 6, 8, 6)
+        row.setSpacing(6)
+        info = QVBoxLayout()
+        info.setSpacing(2)
+        name = QLabel(b["name"])
+        name.setObjectName("batchName")
+        meta = QLabel(f"{b['member_count']} 个快捷方式")
+        meta.setObjectName("batchMeta")
+        info.addWidget(name)
+        info.addWidget(meta)
+        row.addLayout(info, 1)
+
+        def _btn(text, obj, slot):
+            btn = QToolButton()
+            btn.setText(text)
+            btn.setObjectName(obj)
+            btn.clicked.connect(slot)
+            return btn
+
+        row.addWidget(_btn("启动", "ghostBtn", lambda: self._run_batch(b)))
+        row.addWidget(_btn("详情", "ghostBtn", lambda: self._open_batch_detail(b)))
+        row.addWidget(_btn("编辑", "ghostBtn", lambda: self._open_batch_editor(b)))
+        row.addWidget(_btn("删除", "dangerBtn", lambda: self._delete_batch(b, reload)))
+        return card
+
+    def _run_batch(self, b):
+        members = self.db.batch_members(b["id"])
+        if not members:
+            self.status.setText("该方案没有可用条目")
+            return
+        self._run_links([m["id"] for m in members])
+        self.status.setText(f"已启动方案「{b['name']}」")
+
+    def _delete_batch(self, b, reload):
+        ret = QMessageBox.question(self, APP_NAME, f"删除方案「{b['name']}」？\n（不删除其中的快捷方式）",
+                                 QMessageBox.Yes | QMessageBox.No)
+        if ret != QMessageBox.Yes:
+            return
+        self.db.delete_batch(b["id"])
+        self.status.setText(f"已删除方案「{b['name']}」")
+        reload()
+
+    def _rename_batch(self, b, after=None):
+        name, ok = QInputDialog.getText(self, "重命名方案", "方案名：", text=b["name"])
+        if not ok or not name.strip():
+            return
+        name = name.strip()
+        if any(x["name"] == name and x["id"] != b["id"] for x in self.db.list_batches()):
+            QMessageBox.information(self, APP_NAME, "已存在同名方案")
+            return
+        self.db.rename_batch(b["id"], name)
+        self.status.setText(f"方案已重命名为「{name}」")
+        if after:
+            after()
+
+    def _open_batch_detail(self, b):
+        dlg = QDialog(self)
+        dlg.setWindowTitle(b["name"])
+        dlg.setMinimumWidth(400)
+        lay = QVBoxLayout(dlg)
+        lay.setSpacing(8)
+
+        members = self.db.batch_members(b["id"])
+        meta = QLabel(f"{len(members)} 个快捷方式")
+        meta.setObjectName("batchMeta")
+        lay.addWidget(meta)
+
+        pick = QListWidget()
+        pick.setObjectName("batchDetail")
+
+        def refresh_rows():
+            pick.clear()
+            for m in self.db.batch_members(b["id"]):
+                item = QListWidgetItem()
+                roww = QWidget()
+                rl = QHBoxLayout(roww)
+                rl.setContentsMargins(6, 2, 6, 2)
+                rl.setSpacing(6)
+                icon = QLabel()
+                icon.setPixmap(icons.icon_for(m["target"], m["kind"], m["icon_loc"]).pixmap(20, 20))
+                lbl = QLabel(m["name"])
+                lbl.setObjectName("batchName")
+                grp = QLabel(self._group_name(m["group_id"]))
+                grp.setObjectName("batchMeta")
+                xb = QToolButton()
+                xb.setText("×")
+                xb.setObjectName("dangerBtn")
+                xb.setFixedWidth(26)
+                xb.clicked.connect(lambda _=False, mid=m["id"], it=item:
+                                   self._remove_member(b, mid, pick, it, dlg))
+                rl.addWidget(icon)
+                rl.addWidget(lbl, 1)
+                rl.addWidget(grp)
+                rl.addWidget(xb)
+                pick.addItem(item)
+                pick.setItemWidget(item, roww)
+            if pick.count() == 0:
+                dlg.accept()
+
+        refresh_rows()
+        pick.setMinimumHeight(180)
+        lay.addWidget(pick, 1)
+
+        bar = QHBoxLayout()
+        close_btn = QToolButton()
+        close_btn.setText("关闭")
+        close_btn.setObjectName("ghostBtn")
+        rename_btn = QToolButton()
+        rename_btn.setText("重命名")
+        rename_btn.setObjectName("ghostBtn")
+        bar.addWidget(close_btn)
+        bar.addWidget(rename_btn)
+        bar.addStretch(1)
+        run_btn = QToolButton()
+        run_btn.setText("启动")
+        run_btn.setObjectName("ghostBtn")
+        edit_btn = QToolButton()
+        edit_btn.setText("编辑")
+        edit_btn.setObjectName("primaryBtn")
+        bar.addWidget(run_btn)
+        bar.addWidget(edit_btn)
+        lay.addLayout(bar)
+
+        close_btn.clicked.connect(dlg.reject)
+        rename_btn.clicked.connect(lambda: self._rename_batch(b, refresh_rows))
+        run_btn.clicked.connect(lambda: self._run_batch(b))
+        edit_btn.clicked.connect(lambda: (dlg.accept(), self._open_batch_editor(b)))
+        dlg.exec()
+
+    def _remove_member(self, b, link_id: int, pick: QListWidget, item, dlg):
+        self.db.remove_batch_member(b["id"], link_id)
+        row = pick.row(item)
+        if row >= 0:
+            pick.takeItem(row)
+        self.status.setText("已移出方案（快捷方式本身保留）")
+        if pick.count() == 0:
+            dlg.accept()
+
+    def _open_batch_editor(self, batch, preselect: list[int] | None = None):
+        editing = batch is not None
+        dlg = QDialog(self)
+        dlg.setWindowTitle("编辑方案" if editing else "新建方案")
+        dlg.setMinimumWidth(400)
+        lay = QVBoxLayout(dlg)
+        lay.setSpacing(8)
+
+        name = QLineEdit(batch["name"] if editing else "")
+        name.setPlaceholderText("如：工作套装")
+        lay.addWidget(QLabel("方案名"))
+        lay.addWidget(name)
+
+        search = QLineEdit()
+        search.setPlaceholderText("搜索名称 / 分组…")
+        lay.addWidget(QLabel("选择条目（跨分组）"))
+        lay.addWidget(search)
+
+        pick = QListWidget()
+        chosen: set[int] = set(preselect or (
+            [m["id"] for m in self.db.batch_members(batch["id"])] if editing else []))
+        all_rows = self.db.list_links()
+
+        def repopulate(kw: str = ""):
+            pick.blockSignals(True)
+            pick.clear()
+            kw = kw.lower()
+            for r in all_rows:
+                g = self._group_name(r["group_id"])
+                if kw and not (kw in r["name"].lower() or kw in g.lower()
+                               or kw in (r["note"] or "").lower()):
+                    continue
+                item = QListWidgetItem(f"{r['name']}　·　{g}")
+                item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+                item.setCheckState(Qt.Checked if r["id"] in chosen else Qt.Unchecked)
+                item.setData(Qt.UserRole, r["id"])
+                pick.addItem(item)
+            pick.blockSignals(False)
+
+        search.textChanged.connect(lambda t: repopulate(t.strip()))
+        repopulate()
+
+        def on_check(item):
+            lid = item.data(Qt.UserRole)
+            if item.checkState() == Qt.Checked:
+                chosen.add(lid)
+            else:
+                chosen.discard(lid)
+
+        pick.itemChanged.connect(on_check)
+
+        def _toggle_on_click(item):
+            item.setCheckState(Qt.Unchecked if item.checkState() == Qt.Checked else Qt.Checked)
+
+        pick.itemClicked.connect(_toggle_on_click)
+        pick.setMinimumHeight(180)
+        lay.addWidget(pick, 1)
+
+        bar = QHBoxLayout()
+        bar.addStretch(1)
+        cancel_btn = QToolButton()
+        cancel_btn.setText("取消")
+        cancel_btn.setObjectName("ghostBtn")
+        ok_btn = QToolButton()
+        ok_btn.setText("保存")
+        ok_btn.setObjectName("primaryBtn")
+        bar.addWidget(cancel_btn)
+        bar.addWidget(ok_btn)
+        lay.addLayout(bar)
+
+        cancel_btn.clicked.connect(dlg.reject)
+
+        def _save():
+            nm = name.text().strip()
+            ids = [it.data(Qt.UserRole) for it in
+                   (pick.item(i) for i in range(pick.count()))
+                   if it.checkState() == Qt.Checked]
+            if not nm:
+                self.status.setText("方案名不能为空")
+                return
+            if not ids:
+                self.status.setText("请至少选择一个条目")
+                return
+            if any(x["name"] == nm and (not editing or x["id"] != batch["id"])
+                   for x in self.db.list_batches()):
+                self.status.setText("已存在同名方案")
+                return
+            if editing:
+                self.db.rename_batch(batch["id"], nm)
+                self.db.set_batch_members(batch["id"], ids)
+                dlg.accept()
+                self._open_batches_dialog()
+            else:
+                self.db.add_batch(nm, ids)
+                dlg.accept()
+                self._exit_multi()
+            self.status.setText(f"已保存方案「{nm}」")
+
+        ok_btn.clicked.connect(_save)
+        dlg.exec()
 
     # ------------------------------------------------------------ 事件
     def _on_search(self, text: str):

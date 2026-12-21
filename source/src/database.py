@@ -60,6 +60,18 @@ CREATE TABLE IF NOT EXISTS settings(
     key TEXT PRIMARY KEY,
     value TEXT DEFAULT ''
 );
+-- 一键启动方案：方案本体 + 成员关联（成员引用现有条目，不复制条目）
+CREATE TABLE IF NOT EXISTS batches(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    sort_order INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS batch_items(
+    batch_id INTEGER NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+    link_id INTEGER NOT NULL REFERENCES links(id) ON DELETE CASCADE,
+    PRIMARY KEY(batch_id, link_id)
+);
 """
 
 
@@ -244,6 +256,68 @@ class Database:
 
     def _next_link_order(self) -> int:
         row = self.conn.execute("SELECT COALESCE(MAX(sort_order),0)+1 AS o FROM links").fetchone()
+        return row["o"]
+
+    # ---------------------------------------------------------------- 方案（批量启动）
+    def list_batches(self) -> list[sqlite3.Row]:
+        """返回方案列表，附带成员数 member_count（自动剔除悬空条目）。"""
+        self._prune_dangling_batches()
+        return self.conn.execute(
+            "SELECT b.*, COUNT(bi.link_id) AS member_count "
+            "FROM batches b LEFT JOIN batch_items bi ON bi.batch_id=b.id "
+            "GROUP BY b.id ORDER BY b.sort_order, b.id"
+        ).fetchall()
+
+    def add_batch(self, name: str, link_ids: list[int]) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO batches(name, sort_order) VALUES(?, ?)",
+            (name, self._next_batch_order()))
+        bid = cur.lastrowid
+        for lid in link_ids:
+            self.conn.execute(
+                "INSERT OR IGNORE INTO batch_items(batch_id, link_id) VALUES(?, ?)",
+                (bid, lid))
+        self.conn.commit()
+        return bid
+
+    def rename_batch(self, batch_id: int, name: str):
+        self.conn.execute("UPDATE batches SET name=? WHERE id=?", (name, batch_id))
+        self.conn.commit()
+
+    def delete_batch(self, batch_id: int):
+        self.conn.execute("DELETE FROM batches WHERE id=?", (batch_id,))
+        self.conn.commit()
+
+    def batch_members(self, batch_id: int) -> list[sqlite3.Row]:
+        """方案成员条目（join links），自动跳过已被删除的悬空引用。"""
+        return self.conn.execute(
+            "SELECT l.* FROM links l JOIN batch_items bi ON bi.link_id=l.id "
+            "WHERE bi.batch_id=? ORDER BY l.sort_order, l.id", (batch_id,)).fetchall()
+
+    def set_batch_members(self, batch_id: int, link_ids: list[int]):
+        self.conn.execute("DELETE FROM batch_items WHERE batch_id=?", (batch_id,))
+        for lid in link_ids:
+            self.conn.execute(
+                "INSERT OR IGNORE INTO batch_items(batch_id, link_id) VALUES(?, ?)",
+                (batch_id, lid))
+        self.conn.commit()
+
+    def remove_batch_member(self, batch_id: int, link_id: int):
+        self.conn.execute(
+            "DELETE FROM batch_items WHERE batch_id=? AND link_id=?",
+            (batch_id, link_id))
+        self.conn.commit()
+
+    def _prune_dangling_batches(self):
+        """清理指向已删除条目的悬空成员；空方案一并删除。"""
+        self.conn.execute(
+            "DELETE FROM batch_items WHERE link_id NOT IN (SELECT id FROM links)")
+        self.conn.execute(
+            "DELETE FROM batches WHERE id NOT IN (SELECT DISTINCT batch_id FROM batch_items)")
+        self.conn.commit()
+
+    def _next_batch_order(self) -> int:
+        row = self.conn.execute("SELECT COALESCE(MAX(sort_order),0)+1 AS o FROM batches").fetchone()
         return row["o"]
 
     # ---------------------------------------------------------------- 设置
