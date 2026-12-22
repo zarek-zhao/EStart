@@ -29,7 +29,7 @@ import launcher
 from theme import THEME_LIGHT, THEME_DARK
 
 APP_NAME = "EStart"
-APP_VERSION = "v0.3.1"
+APP_VERSION = "v0.3.2"
 ICON_SIZE = 28
 ITEM_WIDTH = 60   # 条目固定基准宽度，流式布局按此宽度折行（对齐 Lucy 4 列）
 H_GAP = 4          # 水平间距
@@ -37,6 +37,8 @@ V_GAP = 6          # 垂直间距
 GROUP_WIDTH = 88  # 左侧标签二级竖栏宽度
 RESIZE_EDGE = 8   # 无边框窗口边缘缩放判定宽度（像素）
 ITEM_MIME = "application/x-estart-item"  # 内部条目拖拽自定义 MIME
+GROUP_MIME = "application/x-estart-group"  # 分组横条左右排序拖拽
+TAG_MIME = "application/x-estart-tag"      # 标签竖栏上下排序拖拽
 EDGE_LEFT, EDGE_RIGHT, EDGE_TOP, EDGE_BOTTOM = 1, 2, 4, 8
 
 # 全局热键：默认 Ctrl+Alt+Space
@@ -478,56 +480,133 @@ class TitleBar(QWidget):
 
 # ---------------------------------------------------------------- 拖放目标
 class DropTabBar(QTabBar):
-    """顶部分组横条：接受内部条目拖放，松手即移动到命中分组。"""
+    """顶部分组横条：条目拖入归属分组；分组自身可左右拖拽排序。"""
 
-    def __init__(self, on_drop, parent=None):
+    def __init__(self, on_drop, on_reorder, parent=None):
         super().__init__(parent)
         self._on_drop = on_drop
+        self._on_reorder = on_reorder
         self.setAcceptDrops(True)
+        self._press_tab = -1
+        self._press_pos: QPoint | None = None
 
     @staticmethod
-    def _is_item(event):
-        return event.mimeData().hasFormat(ITEM_MIME)
+    def _mime(event):
+        if event.mimeData().hasFormat(ITEM_MIME):
+            return ITEM_MIME
+        if event.mimeData().hasFormat(GROUP_MIME):
+            return GROUP_MIME
+        return None
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._press_pos = event.position().toPoint()
+            self._press_tab = self.tabAt(self._press_pos)
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if not (event.buttons() & Qt.LeftButton) or self._press_tab < 0 \
+                or self._press_pos is None:
+            return
+        if (event.position().toPoint() - self._press_pos).manhattanLength() \
+                < QApplication.startDragDistance():
+            return
+        gid = self.tabData(self._press_tab)
+        if gid is None:
+            return
+        drag = QDrag(self)
+        mime = QMimeData()
+        mime.setData(GROUP_MIME, str(gid).encode())
+        drag.setMimeData(mime)
+        drag.exec(Qt.MoveAction)
 
     def dragEnterEvent(self, event):
-        if self._is_item(event):
+        if self._mime(event):
             event.acceptProposedAction()
 
     def dragMoveEvent(self, event):
-        if self._is_item(event):
+        if self._mime(event):
             event.acceptProposedAction()
 
     def dropEvent(self, event):
-        if self._is_item(event):
+        kind = self._mime(event)
+        if kind == GROUP_MIME:
+            self._on_reorder(self, event)
+            event.acceptProposedAction()
+        elif kind == ITEM_MIME:
             self._on_drop(self, event)
             event.acceptProposedAction()
 
 
 class DropList(QListWidget):
-    """左侧标签竖栏：接受内部条目拖放，松手即移动到命中标签。
+    """左侧标签竖栏：条目拖入归属标签；标签自身可上下拖拽排序（「全部」不参与）。
     QListWidget 的拖放事件投递到 viewport，这里同时覆盖本体与 viewport。"""
 
-    def __init__(self, on_drop, parent=None):
+    def __init__(self, on_drop, on_reorder, parent=None):
         super().__init__(parent)
         self._on_drop = on_drop
+        self._on_reorder = on_reorder
         self.setAcceptDrops(True)
         self.viewport().setAcceptDrops(True)
         self.viewport().installEventFilter(self)
+        self._press_pos: QPoint | None = None
+        self._press_tid = None
 
     @staticmethod
-    def _is_item(event):
-        return event.mimeData().hasFormat(ITEM_MIME)
+    def _kind(event):
+        if event.mimeData().hasFormat(ITEM_MIME):
+            return ITEM_MIME
+        if event.mimeData().hasFormat(TAG_MIME):
+            return TAG_MIME
+        return None
+
+    def _press_tid_at(self, pos):
+        item = self.itemAt(pos)
+        return item.data(Qt.UserRole) if item is not None else None
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._press_pos = event.position().toPoint()
+            self._press_tid = self._press_tid_at(self._press_pos)
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        self._maybe_start_tag_drag(event)
+
+    def _maybe_start_tag_drag(self, event, local_pos=None):
+        if not (event.buttons() & Qt.LeftButton) or self._press_tid is None \
+                or self._press_pos is None:
+            return
+        pos = local_pos or event.position().toPoint()
+        if (pos - self._press_pos).manhattanLength() < QApplication.startDragDistance():
+            return
+        drag = QDrag(self)
+        mime = QMimeData()
+        mime.setData(TAG_MIME, str(self._press_tid).encode())
+        drag.setMimeData(mime)
+        drag.exec(Qt.MoveAction)
 
     def _accept(self, event):
-        if not self._is_item(event):
+        kind = self._kind(event)
+        if not kind:
             return False
         if event.type() == QEvent.Type.Drop:
-            self._on_drop(self, event)
+            if kind == TAG_MIME:
+                self._on_reorder(self, event)
+            else:
+                self._on_drop(self, event)
         event.acceptProposedAction()
         return True
 
     def eventFilter(self, obj, event):
         if obj is self.viewport() and event.type() in (
+                QEvent.Type.MouseButtonPress,):
+            self._press_pos = event.position().toPoint()
+            self._press_tid = self._press_tid_at(self._press_pos)
+        elif obj is self.viewport() and event.type() in (
+                QEvent.Type.MouseMove,) and (event.buttons() & Qt.LeftButton):
+            self._maybe_start_tag_drag(event, event.position().toPoint())
+        elif obj is self.viewport() and event.type() in (
                 QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop):
             if self._accept(event):
                 return True
@@ -718,7 +797,7 @@ class EStartWindow(QMainWindow):
         body.setSpacing(6)
 
         # 分组一级（顶部横向条）
-        self.group_bar = DropTabBar(self._accept_item_drop)
+        self.group_bar = DropTabBar(self._accept_item_drop, self._accept_group_reorder)
         self.group_bar.setObjectName("groupBar")
         self.group_bar.setExpanding(False)
         self.group_bar.setMouseTracking(True)
@@ -731,7 +810,7 @@ class EStartWindow(QMainWindow):
         main.setSpacing(6)
 
         # 标签二级（左侧竖向栏）
-        self.tag_list = DropList(self._accept_item_drop)
+        self.tag_list = DropList(self._accept_item_drop, self._accept_tag_reorder)
         self.tag_list.setObjectName("tagList")
         self.tag_list.setFixedWidth(GROUP_WIDTH)
         self.tag_list.setMouseTracking(True)
@@ -2214,6 +2293,75 @@ class EStartWindow(QMainWindow):
             item = self.tag_list.itemAt(event.position().toPoint())
             tid = item.data(Qt.UserRole) if item is not None else None
             self._move_tag(row, tid)
+
+    # ------------------------------------------------- 分组 / 标签拖拽排序
+    def _group_before_id(self, pos):
+        """横条按左右半区：左半区归到命中分组之前，右半区归到下一个分组之前；末尾返回 None。"""
+        idx = self.group_bar.tabAt(pos)
+        count = self.group_bar.count()
+        if idx < 0:
+            return None
+        gid = self.group_bar.tabData(idx)
+        if idx + 1 >= count:
+            return None
+        rect = self.group_bar.tabRect(idx)
+        if pos.x() > rect.center().x():
+            return self.group_bar.tabData(idx + 1)
+        return gid
+
+    def _accept_group_reorder(self, obj, event):
+        drag_id = bytes(event.mimeData().data(GROUP_MIME)).decode()
+        before_id = self._group_before_id(event.position().toPoint())
+        self._reorder_group(int(drag_id), before_id)
+
+    def _reorder_group(self, drag_id: int, before_id):
+        ids = [g["id"] for g in self.db.list_groups()]
+        if drag_id not in ids:
+            return
+        ids.remove(drag_id)
+        if before_id is None:
+            ids.append(drag_id)
+        else:
+            before_id = int(before_id)
+            ids.insert(ids.index(before_id), drag_id) if before_id in ids else ids.append(drag_id)
+        self.db.reorder_groups(ids)
+        self.refresh_groups()
+
+    def _tag_before_id(self, pos):
+        """竖栏按上下半区：上半区归到命中标签之前，下半区归到下一个标签之前；末尾返回 None。"""
+        item = self.tag_list.itemAt(pos)
+        if item is None:
+            return None
+        tid = item.data(Qt.UserRole)
+        if tid is None:  # 固定「全部」项，不作为排序落点
+            return None
+        row = self.tag_list.row(item)
+        if row + 1 >= self.tag_list.count():
+            return None
+        rect = self.tag_list.visualItemRect(item)
+        if pos.y() > rect.center().y():
+            return self.tag_list.item(row + 1).data(Qt.UserRole)
+        return tid
+
+    def _accept_tag_reorder(self, obj, event):
+        drag_id = bytes(event.mimeData().data(TAG_MIME)).decode()
+        before_id = self._tag_before_id(event.position().toPoint())
+        self._reorder_tag(int(drag_id), before_id)
+
+    def _reorder_tag(self, drag_id: int, before_id):
+        if self.current_group_id is None:
+            return
+        ids = [t["id"] for t in self.db.list_tags(self.current_group_id)]
+        if drag_id not in ids:
+            return
+        ids.remove(drag_id)
+        if before_id is None:
+            ids.append(drag_id)
+        else:
+            before_id = int(before_id)
+            ids.insert(ids.index(before_id), drag_id) if before_id in ids else ids.append(drag_id)
+        self.db.reorder_tags(self.current_group_id, ids)
+        self.refresh_tags()
 
     def _move(self, row, gid: int):
         self.db.move_link(row["id"], gid)

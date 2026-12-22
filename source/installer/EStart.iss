@@ -1,12 +1,12 @@
 ; EStart 安装包脚本（Inno Setup 6）
-; 编译： ISCC.exe /DMyAppVersion=0.3.1 EStart.iss
+; 编译： ISCC.exe /DMyAppVersion=0.3.2 EStart.iss
 ; AppId 一经发布不要修改；安装到用户目录，程序目录可写，数据随目录走。
 
 #define MyAppName "EStart"
 #define MyAppExeName "EStart.exe"
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.3.1"
+  #define MyAppVersion "0.3.2"
 #endif
 
 [Setup]

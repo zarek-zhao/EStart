@@ -74,6 +74,21 @@ db.clear_links()
 check("清空全部条目", len(db.list_links()) == 0)
 check("清空后分组保留", len(db.list_groups()) == g_before)
 
+# 分组排序：把当前分组序列反转后写回，验证顺序落库
+gids = [g["id"] for g in db.list_groups()]
+if len(gids) >= 2:
+    db.reorder_groups(list(reversed(gids)))
+    check("分组重排落库", [g["id"] for g in db.list_groups()] == list(reversed(gids)))
+else:
+    check("分组重排落库", True)
+
+# 标签排序：当前组建三个标签，把第三个移到最前
+t1 = db.add_tag(gid, "标签一")
+t2 = db.add_tag(gid, "标签二")
+t3 = db.add_tag(gid, "标签三")
+db.reorder_tags(gid, [t3, t1, t2])
+check("标签重排落库", [t["id"] for t in db.list_tags(gid)] == [t3, t1, t2])
+
 # 类型判定
 check("判定文件夹", icons.guess_kind(r"C:\Windows") == "folder")
 check("判定文件", icons.guess_kind(r"C:\Windows\notepad.exe") == "file")

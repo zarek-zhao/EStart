@@ -156,6 +156,12 @@ class Database:
         row = self.conn.execute("SELECT COALESCE(MAX(sort_order),0)+1 AS o FROM groups").fetchone()
         return row["o"]
 
+    def reorder_groups(self, ordered_ids: list[int]):
+        """按给定顺序写回分组 sort_order（ordered_ids 为完整分组 id 序列）。"""
+        for i, gid in enumerate(ordered_ids, start=1):
+            self.conn.execute("UPDATE groups SET sort_order=? WHERE id=?", (i, gid))
+        self.conn.commit()
+
     # ---------------------------------------------------------------- 标签
     def list_tags(self, group_id: int) -> list[sqlite3.Row]:
         return self.conn.execute(
@@ -183,6 +189,13 @@ class Database:
             "SELECT COALESCE(MAX(sort_order),0)+1 AS o FROM tags WHERE group_id=?", (group_id,)
         ).fetchone()
         return row["o"]
+
+    def reorder_tags(self, group_id: int, ordered_ids: list[int]):
+        """按给定顺序写回当前分组下标签的 sort_order（ordered_ids 为完整标签 id 序列）。"""
+        for i, tid in enumerate(ordered_ids, start=1):
+            self.conn.execute(
+                "UPDATE tags SET sort_order=? WHERE id=? AND group_id=?", (i, tid, group_id))
+        self.conn.commit()
 
     # ---------------------------------------------------------------- 链接
     def list_links(self, group_id: Optional[int] = None, tag_id: Optional[int] = None,
