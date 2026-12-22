@@ -569,7 +569,6 @@ class EStartWindow(QMainWindow):
         bar.addWidget(self.batch_save)
         bar.addWidget(self.batch_cancel)
         self.batch_bar.hide()
-        root.addWidget(self.batch_bar)
 
         # 主体：纵向 —— 顶部分组一级横条，下方标签二级竖栏 + 条目网格（层级：分组 → 标签 → 条目）
         body = QVBoxLayout()
@@ -619,6 +618,9 @@ class EStartWindow(QMainWindow):
         main.addLayout(right, 1)
         body.addLayout(main, 1)
         root.addLayout(body, 1)
+
+        # 多选操作条（置于条目区底部、状态栏之上，与插件端一致，不挤占工具栏下方）
+        root.addWidget(self.batch_bar)
 
         # 状态栏
         self.status = QLabel("就绪")
