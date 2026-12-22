@@ -810,7 +810,11 @@ class EStartWindow(QMainWindow):
         QToolButton {{ color:{t['fg']}; }}
         #itemName {{ color:{t['fg']}; font-size:10px; }}
         #itemCount {{ color:{t['fg_dim']}; font-size:10px; }}
-        QWidget#listRow {{ background:transparent; border-radius:6px; }}
+        QWidget#itemWidget {{ background:transparent; border:1.5px solid transparent;
+            border-radius:10px; }}
+        QWidget#itemWidget:hover {{ background:{t['nav_hover']}; }}
+        QWidget#listRow {{ background:transparent; border:1.5px solid transparent;
+            border-radius:10px; }}
         QWidget#listRow:hover {{ background:{t['nav_hover']}; }}
         #statusLabel {{ color:{t['fg_dim']}; font-size:11px; }}
         #emptyHint {{ color:{t['fg_dim']}; font-size:12px; line-height:1.6; }}
@@ -827,7 +831,7 @@ class EStartWindow(QMainWindow):
         QLabel#batchName {{ color:{t['fg']}; font-size:12px; font-weight:600; }}
         QLabel#batchMeta {{ color:{t['fg_dim']}; font-size:11px; }}
         QWidget#checkedItem, QWidget#listRowChecked {{ background:{t['accent_tint']};
-            border:1px solid {t['accent']}; border-radius:8px; }}
+            border:1.5px solid {t['accent']}; border-radius:10px; }}
         QLabel#checkBadge {{ background:{t['card']}; border:1.5px solid {t['border']};
             border-radius:5px; font-size:11px; }}
         QLabel#checkBadgeOn {{ background:{t['accent']}; border:1.5px solid {t['accent']};
