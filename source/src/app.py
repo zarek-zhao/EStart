@@ -147,9 +147,10 @@ class ItemWidget(QWidget):
         self.setToolTip(self._tip())
 
         self.btn = QToolButton()
+        self.btn.setObjectName("itemIcon")
         self.btn.setIconSize(QSize(ICON_SIZE, ICON_SIZE))
-        self.btn.setAutoRaise(True)
-        self.btn.setFixedSize(ICON_SIZE + 4, ICON_SIZE + 4)
+        self.btn.setAutoRaise(False)
+        self.btn.setFixedSize(ICON_SIZE + 8, ICON_SIZE + 8)
         self.btn.setIcon(self._load_icon())
         self.btn.clicked.connect(lambda: self.doubleClicked.emit(self.row))
 
@@ -809,6 +810,9 @@ class EStartWindow(QMainWindow):
         QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background:transparent; }}
         QToolButton {{ color:{t['fg']}; }}
         #itemName {{ color:{t['fg']}; font-size:10px; }}
+        QToolButton#itemIcon {{ background:{t['card']}; border:1px solid {t['line']};
+            border-radius:10px; }}
+        QToolButton#itemIcon:hover {{ background:{t['nav_hover']}; }}
         #itemCount {{ color:{t['fg_dim']}; font-size:10px; }}
         QWidget#itemWidget {{ background:transparent; border:1.5px solid transparent;
             border-radius:10px; }}
