@@ -11,11 +11,12 @@ import json
 import os
 import sys
 
-from PySide6.QtCore import Qt, QSize, QRect, Signal, QPoint, QTimer, QUrl, QEvent, QMimeData
+from PySide6.QtCore import Qt, QSize, QRect, Signal, QPoint, QTimer, QUrl, QEvent, QMimeData, QByteArray
 from PySide6.QtGui import (
     QAction, QIcon, QDragEnterEvent, QDropEvent, QDragMoveEvent, QMouseEvent,
-    QCursor, QDrag,
+    QCursor, QDrag, QPixmap, QImageReader,
 )
+from PySide6 import QtSvg  # noqa: F401  显式加载 SVG 渲染插件（内联 SVG 图标）
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QInputDialog, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMainWindow, QMenu, QGridLayout, QWidget, QScrollArea,
@@ -422,6 +423,21 @@ class SelectionHost(QWidget):
         super().mouseReleaseEvent(event)
 
 
+# 线性主题图标（内联 SVG，颜色随主题 fg 填入；与插件端同一套路径）
+_MOON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
+    'stroke="{c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+    '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>'
+    '<circle cx="18.2" cy="5.6" r="0.9" fill="{c}" stroke="none"/></svg>'
+)
+_SUN_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
+    'stroke="{c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+    '<circle cx="12" cy="12" r="4"/>'
+    '<path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>'
+)
+
+
 # ---------------------------------------------------------------- 标题栏
 class TitleBar(QWidget):
     """无边框窗口的自绘标题栏：背景与主题同色，支持拖动 + 最小化/关闭。"""
@@ -447,7 +463,7 @@ class TitleBar(QWidget):
         self.theme_btn = QToolButton()
         self.theme_btn.setObjectName("titleBtn")
         self.theme_btn.setFixedSize(30, 26)
-        self.theme_btn.setText("🌙")
+        self.theme_btn.setIconSize(QSize(20, 20))
         self.theme_btn.setToolTip("切换浅色 / 深色外观")
         self.theme_btn.clicked.connect(self.themeToggleRequested)
 
@@ -469,8 +485,17 @@ class TitleBar(QWidget):
 
     def set_theme_dark(self, dark: bool):
         """浅色态显示月亮（点进去切深色），深色态显示太阳（点进去切浅色）。"""
-        self.theme_btn.setText("☀" if dark else "🌙")
+        color = THEME_DARK["fg"] if dark else THEME_LIGHT["fg"]
+        self.theme_btn.setIcon(self._theme_icon(dark, color))
+        self.theme_btn.setText("")
         self.theme_btn.setToolTip("切换浅色 / 深色外观")
+
+    @staticmethod
+    def _theme_icon(dark: bool, color: str) -> QIcon:
+        svg = (_SUN_SVG if dark else _MOON_SVG).format(c=color)
+        pm = QPixmap()
+        pm.loadFromData(QByteArray(svg.encode("utf-8")), "svg")
+        return QIcon(pm)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:

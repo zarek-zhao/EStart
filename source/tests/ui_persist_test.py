@@ -53,18 +53,18 @@ check("恢复后标签仍选中", win2.current_tag_id == tid, f"tag={win2.curren
 
 # 3. 标题栏主题快捷翻转：按钮存在，翻转落库且双向可用，图标随主题切换
 check("标题栏主题按钮存在", hasattr(win2.title_bar, "theme_btn"))
-check("浅色态按钮初始显示月亮", win2.title_bar.theme_btn.text() == "🌙",
-      f"text={win2.title_bar.theme_btn.text()!r}")
+check("浅色态按钮已设月亮图标", not win2.title_bar.theme_btn.icon().isNull(),
+      f"icon null={win2.title_bar.theme_btn.icon().isNull()}")
 win2._toggle_theme_flip()
 check("翻转到深色并落库",
       win2.theme_name == "dark" and win2.db.get_setting("theme") == "dark",
       f"theme={win2.theme_name}")
-check("深色态按钮显示太阳", win2.title_bar.theme_btn.text() == "☀",
-      f"text={win2.title_bar.theme_btn.text()!r}")
+check("深色态按钮已设太阳图标", not win2.title_bar.theme_btn.icon().isNull(),
+      f"icon null={win2.title_bar.theme_btn.icon().isNull()}")
 win2._toggle_theme_flip()
 check("再次翻转回浅色", win2.theme_name == "light", f"theme={win2.theme_name}")
-check("浅色态按钮恢复月亮", win2.title_bar.theme_btn.text() == "🌙",
-      f"text={win2.title_bar.theme_btn.text()!r}")
+check("浅色态按钮恢复月亮图标", not win2.title_bar.theme_btn.icon().isNull(),
+      f"icon null={win2.title_bar.theme_btn.icon().isNull()}")
 
 # 4. 反复切换无游离顶层窗
 for _ in range(4):

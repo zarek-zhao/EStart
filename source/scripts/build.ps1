@@ -35,6 +35,7 @@ python -m PyInstaller --noconfirm --clean --onefile --windowed `
     --name "EStart" `
     --version-file "$ver" `
     --hidden-import win32com.client `
+    --hidden-import PySide6.QtSvg `
     --distpath "$dist" --workpath "$work" --specpath "$work" `
     "$app" *> $log
 
