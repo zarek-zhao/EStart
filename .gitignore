@@ -9,6 +9,7 @@ node_modules/
 source/build/
 source/data/
 source/assets/icons/
+source/assets/preview*.png
 
 # 数据库临时文件
 *.db-shm

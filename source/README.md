@@ -34,14 +34,13 @@ EStart/
 │  │  ├─ icons.py             # .lnk 解析、exe/文件夹图标提取
 │  │  ├─ launcher.py          # 按类型启动程序 / 文件夹 / 网址
 │  │  ├─ theme.py             # 配色表（浅色 / 深色）
-│  │  ├─ selftest.py          # 数据层无头自测
-│  │  └─ capture_preview.py   # 开发用界面截图工具（不打包）
+│  │  └─ selftest.py          # 数据层无头自测
 │  ├─ tests/                  # 无头 UI 自测（ui_group / menu / tag / resize）
 │  ├─ scripts/
-│  │  └─ build.ps1            # 打包脚本：source\src -> release\EStart.exe
-│  ├─ assets/                 # 版本信息 + 界面预览图
-│  │  ├─ version_info.txt
-│  │  └─ preview*.png
+│  │  ├─ build.ps1            # 打包脚本：source\src -> release\EStart.exe
+│  │  └─ capture_preview.py    # 开发用界面截图工具（不打包）
+│  ├─ assets/                 # 版本信息（预览图 preview*.png 为本机生成，不入库）
+│  │  └─ version_info.txt
 │  ├─ docs/
 │  └─ requirements.txt
 ├─ release/                   # 【产物区】打包输出，双击即用（不入库）

@@ -1,5 +1,6 @@
 """真机渲染截图：启动主窗口 → PrintWindow 抓主窗口 → 退出（不打包进成品）。
 
+开发辅助脚本，归类于 scripts/；运行时源码在 ../src。
 注意：不用 QWidget.grab()，它会在布局/字体未完成时抓到错位的中间态；
 PrintWindow 抓的是已渲染完成的真实窗口。
 """
@@ -8,7 +9,8 @@ import ctypes.wintypes as wt
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
+sys.path.insert(0, _SRC)
 from PySide6.QtWidgets import QApplication
 from PySide6.QtCore import QTimer
 from PIL import Image
