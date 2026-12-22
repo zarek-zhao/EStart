@@ -159,19 +159,20 @@ class ItemWidget(QWidget):
 
         if mode == "list":
             self.setObjectName("listRow")
-            self.setFixedHeight(40)
+            self.setMinimumHeight(40)
             lay = QHBoxLayout(self)
             lay.setContentsMargins(8, 4, 8, 4)
             lay.setSpacing(8)
-            lay.addWidget(self.btn)
-            self.name.setWordWrap(False)
+            lay.addWidget(self.btn, alignment=Qt.AlignVCenter)
+            self.name.setWordWrap(True)
             self.name.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+            self.name.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.MinimumExpanding)
             lay.addWidget(self.name, 1)
             if show_count:
                 self.count = QLabel(f"已启动 {row['hit_count']} 次")
                 self.count.setObjectName("itemCount")
                 self.count.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                lay.addWidget(self.count)
+                lay.addWidget(self.count, alignment=Qt.AlignVCenter)
         else:
             self.setFixedWidth(ITEM_WIDTH)
             self.setMinimumHeight(68)
@@ -179,8 +180,11 @@ class ItemWidget(QWidget):
             lay.setContentsMargins(4, 4, 4, 4)
             lay.setSpacing(3)
             self.name.setAlignment(Qt.AlignCenter | Qt.AlignTop)
-            self.name.setFixedWidth(54)
+            # 名称宽度与卡片内宽对齐（卡片宽 - 左右边距），避免溢出被压缩；
+            # 垂直方向允许扩展，长名称换行后卡片随之长高，不裁切底部文字。
+            self.name.setFixedWidth(ITEM_WIDTH - 8)
             self.name.setMinimumHeight(24)
+            self.name.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.MinimumExpanding)
             lay.addWidget(self.btn, alignment=Qt.AlignCenter)
             lay.addWidget(self.name, alignment=Qt.AlignCenter)
             if show_count:
