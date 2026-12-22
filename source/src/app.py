@@ -29,7 +29,7 @@ import launcher
 from theme import THEME_LIGHT, THEME_DARK
 
 APP_NAME = "EStart"
-APP_VERSION = "v0.3.2"
+APP_VERSION = "v0.3.3"
 ICON_SIZE = 28
 ITEM_WIDTH = 60   # 条目固定基准宽度，流式布局按此宽度折行（对齐 Lucy 4 列）
 H_GAP = 4          # 水平间距
@@ -629,6 +629,7 @@ class EStartWindow(QMainWindow):
         self.db = Database(db_path)
         self.current_group_id: int | None = None
         self.current_tag_id: int | None = None
+        self.group_tag: dict[int, int | None] = {}  # 分组级标签记忆：{ 分组id: 标签id(None=全部) }
         self.keyword = ""
         self.multi_select = False
         self.selected: set[int] = set()
@@ -967,13 +968,20 @@ class EStartWindow(QMainWindow):
         all_item = QListWidgetItem("全部")
         all_item.setData(Qt.UserRole, None)
         self.tag_list.addItem(all_item)
+        active_item = all_item
         if self.current_group_id is not None:
             for t in self.db.list_tags(self.current_group_id):
                 item = QListWidgetItem(t["name"])
                 item.setData(Qt.UserRole, t["id"])
                 self.tag_list.addItem(item)
+                if t["id"] == self.current_tag_id:
+                    active_item = item
+        # 当前标签已不属于该分组（切组/标签被删）时兜底回「全部」
+        if not self._tag_valid_in_group(self.current_tag_id, self.current_group_id):
+            self.current_tag_id = None
+            active_item = all_item
+        self.tag_list.setCurrentItem(active_item)
         self.tag_list.blockSignals(False)
-        self.current_tag_id = None
         self.refresh_links()
 
     def refresh_links(self):
@@ -1458,10 +1466,25 @@ class EStartWindow(QMainWindow):
         self.keyword = text.strip()
         self.refresh_links()
 
+    def _tag_valid_in_group(self, tag_id, group_id) -> bool:
+        return tag_id is not None and group_id is not None and any(
+            t["id"] == tag_id for t in self.db.list_tags(group_id))
+
+    def _remember_tag(self):
+        """记录当前分组选中的标签（None = 全部）。"""
+        if self.current_group_id is not None:
+            self.group_tag[self.current_group_id] = self.current_tag_id
+
+    def _restore_tag(self, group_id):
+        """切到分组时恢复其上次选中的标签，无效则回到「全部」。"""
+        saved = self.group_tag.get(group_id)
+        self.current_tag_id = saved if self._tag_valid_in_group(saved, group_id) else None
+
     def _on_group_changed(self, index: int):
         if index < 0:
             return
         self.current_group_id = self.group_bar.tabData(index)
+        self._restore_tag(self.current_group_id)
         self.refresh_tags()
 
     def _on_tag_changed(self, current, _previous):
@@ -1469,6 +1492,7 @@ class EStartWindow(QMainWindow):
             self.current_tag_id = None
         else:
             self.current_tag_id = current.data(Qt.UserRole)
+        self._remember_tag()
         self.refresh_links()
 
     def _toggle_view(self):
@@ -1502,6 +1526,7 @@ class EStartWindow(QMainWindow):
         if tid is None or tid == self.current_tag_id:
             return
         self.current_tag_id = tid
+        self._remember_tag()
         for i in range(self.tag_list.count()):
             it = self.tag_list.item(i)
             if it.data(Qt.UserRole) == tid:
@@ -2071,9 +2096,10 @@ class EStartWindow(QMainWindow):
         if ret != QMessageBox.Yes:
             return
         self.db.delete_group(gid)
+        self.group_tag.pop(gid, None)
         groups = self.db.list_groups()
         self.current_group_id = groups[0]["id"] if groups else None
-        self.current_tag_id = None
+        self._restore_tag(self.current_group_id)
         self.refresh_groups()
         self.refresh_tags()
         self.refresh_links()
@@ -2134,6 +2160,8 @@ class EStartWindow(QMainWindow):
         if ret != QMessageBox.Yes:
             return
         self.db.delete_tag(tid)
+        for k in [k for k, v in self.group_tag.items() if v == tid]:
+            self.group_tag.pop(k, None)
         self.current_tag_id = None
         self.refresh_tags()
         self.refresh_links()
@@ -2366,7 +2394,7 @@ class EStartWindow(QMainWindow):
     def _move(self, row, gid: int):
         self.db.move_link(row["id"], gid)
         self.current_group_id = gid
-        self.current_tag_id = None
+        self._restore_tag(gid)
         self.refresh_groups()
         self.refresh_tags()
         self.refresh_links()
