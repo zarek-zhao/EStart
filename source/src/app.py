@@ -284,7 +284,11 @@ class ItemWidget(QWidget):
 
 # ---------------------------------------------------------------- 条目容器（拉框多选）
 class SelectionHost(QWidget):
-    """条目网格容器：空白处左键拖出选框，松开后按矩形相交命中条目卡片。"""
+    """条目网格容器：空白处左键拖出选框，松开后按矩形相交命中条目卡片。
+
+    网格子容器 / 空态标签会铺满并挡住宿主，鼠标事件不冒泡，因此用事件过滤器
+    递归挂到所有子控件上捕获空白拖框；卡片及其子控件一律放行，交卡片自身处理。
+    """
     selection_finished = Signal(list)
 
     def __init__(self, parent=None):
@@ -293,43 +297,91 @@ class SelectionHost(QWidget):
         self._rubber: QRubberBand | None = None
         self._rubbing = False
 
+    # ---- 过滤器挂接：条目每次重建后调用，把过滤器装到新子控件上 ----
+    def _attach_filters(self):
+        for ch in self.findChildren(QWidget):
+            ch.installEventFilter(self)
+
+    def _is_card_family(self, obj) -> bool:
+        p = obj
+        while p is not None:
+            if isinstance(p, ItemWidget):
+                return True
+            p = p.parentWidget()
+        return False
+
+    def _host_pos(self, obj, pos: QPoint) -> QPoint:
+        return self.mapFromGlobal(obj.mapToGlobal(pos))
+
     def _hit_rect(self, card: ItemWidget) -> QRect:
-        top = self.mapFrom(card.parentWidget(), card.geometry().topLeft())
+        top = self.mapFromGlobal(card.mapToGlobal(card.rect().topLeft()))
         return QRect(top, card.size())
 
+    # ---- 选框生命周期 ----
+    def _begin_rect(self, pos: QPoint):
+        self._origin = pos
+        self._rubbing = True
+        self._rubber = QRubberBand(QRubberBand.Shape.Rectangle, self)
+        self._rubber.setStyleSheet(
+            "QRubberBand{background:rgba(99,102,241,0.12);"
+            "border:1px dashed #6366f1;border-radius:4px;}")
+        self._rubber.setGeometry(QRect(self._origin, QSize(1, 1)))
+        self._rubber.show()
+
+    def _update_rect(self, pos: QPoint):
+        if self._rubber is not None:
+            self._rubber.setGeometry(QRect(self._origin, pos).normalized())
+
+    def _finish_rect(self, pos: QPoint):
+        self._rubbing = False
+        rect = QRect(self._origin, pos).normalized()
+        if self._rubber is not None:
+            self._rubber.hide()
+            self._rubber.deleteLater()
+            self._rubber = None
+        # 单击（位移 <4px）不视为框选
+        if rect.width() < 4 and rect.height() < 4:
+            return
+        hits = [c.row["id"] for c in self.findChildren(ItemWidget)
+                if rect.intersects(self._hit_rect(c))]
+        self.selection_finished.emit(hits)
+
+    # ---- 子控件过滤器（网格子 host / 空态标签等遮挡层）----
+    def eventFilter(self, obj, event):
+        et = event.type()
+        if et in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove,
+                  QEvent.Type.MouseButtonRelease) and isinstance(obj, QWidget):
+            # 框选进行中：拖动即便越过卡片，move / release 也由框选接管，
+            # 否则 release 落在卡片上被放行会导致收尾不执行。
+            if self._rubbing:
+                if et == QEvent.Type.MouseMove:
+                    self._update_rect(self._host_pos(obj, event.position().toPoint()))
+                    return False
+                if et == QEvent.Type.MouseButtonRelease and event.button() == Qt.LeftButton:
+                    self._finish_rect(self._host_pos(obj, event.position().toPoint()))
+                    return False
+            # 未在框选：press 落在卡片及其子控件上放行，交卡片处理拖拽 / 单击
+            if et == QEvent.Type.MouseButtonPress and event.button() == Qt.LeftButton:
+                if self._is_card_family(obj):
+                    return super().eventFilter(obj, event)
+                self._begin_rect(self._host_pos(obj, event.position().toPoint()))
+                return False
+        return super().eventFilter(obj, event)
+
+    # ---- 直接落在宿主自身的情况（列表底部空白 / 边缘）----
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
-            self._origin = event.position().toPoint()
-            self._rubbing = True
-            self._rubber = QRubberBand(QRubberBand.Shape.Rectangle, self)
-            self._rubber.setStyleSheet(
-                "QRubberBand{background:rgba(99,102,241,0.12);"
-                "border:1px dashed #6366f1;border-radius:4px;}")
-            self._rubber.setGeometry(QRect(self._origin, QSize(1, 1)))
-            self._rubber.show()
+            self._begin_rect(event.position().toPoint())
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
-        if self._rubbing and self._rubber is not None:
-            self._rubber.setGeometry(
-                QRect(self._origin, event.position().toPoint()).normalized())
+        if self._rubbing:
+            self._update_rect(event.position().toPoint())
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
         if self._rubbing and event.button() == Qt.LeftButton:
-            self._rubbing = False
-            rect = QRect(self._origin, event.position().toPoint()).normalized()
-            if self._rubber is not None:
-                self._rubber.hide()
-                self._rubber.deleteLater()
-                self._rubber = None
-            # 单击（位移 <4px）不视为框选
-            if rect.width() < 4 and rect.height() < 4:
-                super().mouseReleaseEvent(event)
-                return
-            hits = [c.row["id"] for c in self.findChildren(ItemWidget)
-                    if rect.intersects(self._hit_rect(c))]
-            self.selection_finished.emit(hits)
+            self._finish_rect(event.position().toPoint())
         super().mouseReleaseEvent(event)
 
 
@@ -827,6 +879,7 @@ class EStartWindow(QMainWindow):
             self.grid = None
             self.grid_host.updateGeometry()
             self.grid_host.update()
+            self.grid_host._attach_filters()
             self.status.setText(f"就绪 · 共 {len(rows)} 项")
             return
 
@@ -849,6 +902,7 @@ class EStartWindow(QMainWindow):
 
         self.grid_host.updateGeometry()
         self.grid_host.update()
+        self.grid_host._attach_filters()
         self.status.setText(f"就绪 · 共 {len(rows)} 项")
 
     def _make_item(self, row, parent, mode: str) -> ItemWidget:
