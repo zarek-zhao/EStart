@@ -24,6 +24,14 @@ OUT = os.path.abspath(
 # 桌面分组名 -> 插件标签名（其余分组名原样沿用）
 TAG_RENAME = {"常用软件": "系统工具"}
 
+# system 裸名 -> 本机真实绝对路径（便于插件端 getFileIcon 取到系统图标）
+SYSTEM_EXE_PATH = {
+    "notepad.exe": r"C:\Windows\System32\notepad.exe",
+    "calc.exe": r"C:\Windows\System32\calc.exe",
+    "cmd.exe": r"C:\Windows\System32\cmd.exe",
+    "mspaint.exe": r"C:\Users\Administrator\AppData\Local\Microsoft\WindowsApps\mspaint.exe",
+}
+
 
 def main() -> int:
     ap = argparse.ArgumentParser()
@@ -56,13 +64,16 @@ def main() -> int:
         )
         for r in rows:
             lid += 1
+            target = (r["target"] or "").strip()
+            if r["kind"] == "system" and target in SYSTEM_EXE_PATH:
+                target = SYSTEM_EXE_PATH[target]
             links_out.append({
                 "id": f"l{lid}",
                 "group_id": "g1",
                 "tag_id": tag_by_gid[g["id"]],
                 "kind": r["kind"],
                 "name": (r["name"] or "").strip(),
-                "target": (r["target"] or "").strip(),
+                "target": target,
                 "args": (r["args"] or "").strip(),
                 "note": (r["note"] or "").strip(),
                 "hit_count": 0,

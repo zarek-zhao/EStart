@@ -133,11 +133,12 @@ class FlowLayout(QLayout):
 # ---------------------------------------------------------------- 条目卡片
 class ItemWidget(QWidget):
     doubleClicked = Signal(object)
+    clicked = Signal(object)
     toggled = Signal(object)
     contextMenu = Signal(object, QPoint)
 
     def __init__(self, row, parent=None, mode: str = "grid", show_count: bool = False,
-                 multi: bool = False):
+                 multi: bool = False, open_mode: str = "double"):
         super().__init__(parent)
         # 自定义 QWidget 需开启 styled background，样式表的底色/边框才会绘制
         self.setAttribute(Qt.WA_StyledBackground, True)
@@ -145,6 +146,7 @@ class ItemWidget(QWidget):
         self.mode = mode
         self.show_count = show_count
         self.multi = multi
+        self.open_mode = open_mode
         self.checked = False
         self.setToolTip(self._tip())
 
@@ -154,7 +156,9 @@ class ItemWidget(QWidget):
         self.btn.setAutoRaise(False)
         self.btn.setFixedSize(ICON_SIZE + 8, ICON_SIZE + 8)
         self.btn.setIcon(self._load_icon())
-        self.btn.clicked.connect(lambda: self.doubleClicked.emit(self.row))
+        # 单击打开模式下，点图标即打开；双击模式下图标单击不触发，交给双击事件
+        self.btn.clicked.connect(
+            lambda: self.clicked.emit(self.row) if self.open_mode == "single" else None)
 
         self.name = QLabel(row["name"])
         self.name.setObjectName("itemName")
@@ -223,11 +227,17 @@ class ItemWidget(QWidget):
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton and not self.multi:
             self._drag_start = event.position().toPoint()
+            self._dragged = False
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event):
         if self.multi and event.button() == Qt.LeftButton:
             self.toggled.emit(self.row)
+            return
+        # 单击打开模式：左键单击卡片空白处（非拖拽）即打开；双击模式不响应单击
+        if event.button() == Qt.LeftButton and self.open_mode == "single" \
+                and not getattr(self, "_dragged", False):
+            self.clicked.emit(self.row)
             return
         super().mouseReleaseEvent(event)
 
@@ -286,6 +296,7 @@ class ItemWidget(QWidget):
         return False
 
     def _start_drag(self):
+        self._dragged = True
         drag = QDrag(self)
         mime = QMimeData()
         mime.setData(ITEM_MIME, str(self.row["id"]).encode())
@@ -554,6 +565,7 @@ class EStartWindow(QMainWindow):
         self.topmost = self.db.get_setting("topmost", "0") == "1"
         self.autostart = self.db.get_setting("autostart", "0") == "1"
         self.minimize_to_tray = self.db.get_setting("minimize_to_tray", "1") == "1"
+        self.open_mode = self.db.get_setting("open_mode", "double")
         self.hotkey = self.db.get_setting("hotkey", DEFAULT_HOTKEY)
 
         self._hidden_by_autohide = False
@@ -940,11 +952,14 @@ class EStartWindow(QMainWindow):
         self.status.setText(f"就绪 · 共 {len(rows)} 项")
 
     def _make_item(self, row, parent, mode: str) -> ItemWidget:
-        w = ItemWidget(row, parent=parent, mode=mode, show_count=self.show_count)
+        w = ItemWidget(row, parent=parent, mode=mode, show_count=self.show_count,
+                       open_mode=self.open_mode)
         w.set_multi(self.multi_select)
         if self.multi_select:
             w.toggled.connect(self._toggle_select)
             w.set_checked(row["id"] in self.selected)
+        elif self.open_mode == "single":
+            w.clicked.connect(self.open_item)
         else:
             w.doubleClicked.connect(self.open_item)
         w.contextMenu.connect(self._item_menu)
@@ -1381,6 +1396,11 @@ class EStartWindow(QMainWindow):
         self.view_mode = "list" if self.view_mode == "grid" else "grid"
         self.db.set_setting("view_mode", self.view_mode)
         self.view_btn.setText("▦" if self.view_mode == "list" else "☰")
+        self.refresh_links()
+
+    def _toggle_open_mode(self, checked: bool):
+        self.open_mode = "single" if checked else "double"
+        self.db.set_setting("open_mode", self.open_mode)
         self.refresh_links()
 
     def _on_search_enter(self):
@@ -1872,6 +1892,11 @@ class EStartWindow(QMainWindow):
         act_view.setCheckable(True)
         act_view.setChecked(self.view_mode == "list")
         act_view.triggered.connect(self._toggle_view)
+
+        act_open = menu.addAction("单击打开快捷方式")
+        act_open.setCheckable(True)
+        act_open.setChecked(self.open_mode == "single")
+        act_open.triggered.connect(self._toggle_open_mode)
 
         act_tray = menu.addAction("最小化到托盘")
         act_tray.setCheckable(True)
