@@ -5,6 +5,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtCore import Qt
 import app as appmod
 
 qapp = QApplication(sys.argv)
@@ -40,6 +41,8 @@ checks["操作条可见且删除按钮启用"] = (
 cards = {c.row["id"]: c for c in win.findChildren(appmod.ItemWidget)}
 sel_cards = [cards[i] for i in (ids[0], ids[1])]
 checks["多选态角标全部可见"] = all(not c.check_badge.isHidden() for c in cards.values())
+checks["卡片开启样式背景填充"] = all(
+    c.testAttribute(Qt.WA_StyledBackground) for c in cards.values())
 checks["选中卡片角标为填色白勾"] = all(
     c.check_badge.objectName() == "checkBadgeOn" and c.check_badge.text() == "✓"
     for c in sel_cards)

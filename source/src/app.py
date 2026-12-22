@@ -139,6 +139,8 @@ class ItemWidget(QWidget):
     def __init__(self, row, parent=None, mode: str = "grid", show_count: bool = False,
                  multi: bool = False):
         super().__init__(parent)
+        # 自定义 QWidget 需开启 styled background，样式表的底色/边框才会绘制
+        self.setAttribute(Qt.WA_StyledBackground, True)
         self.row = row
         self.mode = mode
         self.show_count = show_count
@@ -1116,6 +1118,7 @@ class EStartWindow(QMainWindow):
     def _batch_card(self, b, parent, reload) -> QWidget:
         card = QWidget(parent)
         card.setObjectName("batchCard")
+        card.setAttribute(Qt.WA_StyledBackground, True)
         row = QHBoxLayout(card)
         row.setContentsMargins(8, 6, 8, 6)
         row.setSpacing(6)
