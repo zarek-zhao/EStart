@@ -16,7 +16,7 @@ win.apply_theme()
 
 checks = {}
 
-gid = win.db.add_group("测试组")
+gid = win.current_group_id
 ids = [win.db.add_link(gid, f"应用{i+1}", "system", "notepad.exe", "", commit_now=False)
        for i in range(3)]
 win.db.conn.commit()
@@ -35,6 +35,17 @@ checks["框选后进入多选态"] = win.multi_select is True
 checks["框选填充两条选中"] = win.selected == {ids[0], ids[1]}
 checks["操作条可见且删除按钮启用"] = (
     win.batch_bar.isVisible() and win.batch_del.isEnabled())
+
+# 勾选角标：多选态全部可见；选中填色白勾，未选空心空框
+cards = {c.row["id"]: c for c in win.findChildren(appmod.ItemWidget)}
+sel_cards = [cards[i] for i in (ids[0], ids[1])]
+checks["多选态角标全部可见"] = all(not c.check_badge.isHidden() for c in cards.values())
+checks["选中卡片角标为填色白勾"] = all(
+    c.check_badge.objectName() == "checkBadgeOn" and c.check_badge.text() == "✓"
+    for c in sel_cards)
+checks["未选卡片角标为空心空框"] = (
+    cards[ids[2]].check_badge.objectName() == "checkBadge"
+    and cards[ids[2]].check_badge.text() == "")
 
 # 批量删除：拦截确认框为 Yes，删除所选后退出多选
 QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.Yes)

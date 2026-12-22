@@ -193,6 +193,13 @@ class ItemWidget(QWidget):
                 self.count.setAlignment(Qt.AlignCenter)
                 lay.addWidget(self.count)
 
+        # 多选态勾选角标：未选空心框，选中填强调色底 + 白勾；退出多选后隐藏
+        self.check_badge = QLabel("", self)
+        self.check_badge.setObjectName("checkBadge")
+        self.check_badge.setAlignment(Qt.AlignCenter)
+        self.check_badge.setFixedSize(16, 16)
+        self.check_badge.hide()
+
         for child in (self.btn, self.name, getattr(self, "count", None)):
             if child is not None:
                 child.installEventFilter(self)
@@ -223,6 +230,7 @@ class ItemWidget(QWidget):
 
     def set_multi(self, on: bool):
         self.multi = on
+        self.check_badge.setVisible(on)
         self.set_checked(self.checked)
 
     def set_checked(self, on: bool):
@@ -232,10 +240,22 @@ class ItemWidget(QWidget):
             self.setObjectName("listRowChecked" if on else "listRow")
         else:
             self.setObjectName("checkedItem" if on else "itemWidget")
+        # 勾选角标：选中填强调色底白勾，未选空心框
+        self.check_badge.setObjectName("checkBadgeOn" if on else "checkBadge")
+        self.check_badge.setText("✓" if on else "")
         # 动态属性 / 对象名变化需刷新样式表
         self.style().unpolish(self)
         self.style().polish(self)
+        self.check_badge.style().unpolish(self.check_badge)
+        self.check_badge.style().polish(self.check_badge)
         self.update()
+
+    def resizeEvent(self, event):
+        if self.mode == "list":
+            self.check_badge.move(self.width() - 22, (self.height() - 16) // 2)
+        else:
+            self.check_badge.move(6, 6)
+        super().resizeEvent(event)
 
     def mouseMoveEvent(self, event):
         if self.multi:
@@ -808,6 +828,10 @@ class EStartWindow(QMainWindow):
         QLabel#batchMeta {{ color:{t['fg_dim']}; font-size:11px; }}
         QWidget#checkedItem, QWidget#listRowChecked {{ background:{t['accent_tint']};
             border:1px solid {t['accent']}; border-radius:8px; }}
+        QLabel#checkBadge {{ background:{t['card']}; border:1.5px solid {t['border']};
+            border-radius:5px; font-size:11px; }}
+        QLabel#checkBadgeOn {{ background:{t['accent']}; border:1.5px solid {t['accent']};
+            border-radius:5px; color:#ffffff; font-size:11px; font-weight:700; }}
         QListWidget#batchDetail {{ background:{t['panel']}; border:1px solid {t['line']};
             border-radius:8px; outline:0; }}
         """
@@ -906,8 +930,8 @@ class EStartWindow(QMainWindow):
         self.status.setText(f"就绪 · 共 {len(rows)} 项")
 
     def _make_item(self, row, parent, mode: str) -> ItemWidget:
-        w = ItemWidget(row, parent=parent, mode=mode, show_count=self.show_count,
-                       multi=self.multi_select)
+        w = ItemWidget(row, parent=parent, mode=mode, show_count=self.show_count)
+        w.set_multi(self.multi_select)
         if self.multi_select:
             w.toggled.connect(self._toggle_select)
             w.set_checked(row["id"] in self.selected)
