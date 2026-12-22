@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes as wintypes
+import json
 import os
 import sys
 
@@ -29,7 +30,7 @@ import launcher
 from theme import THEME_LIGHT, THEME_DARK
 
 APP_NAME = "EStart"
-APP_VERSION = "v0.3.3"
+APP_VERSION = "v0.3.4"
 ICON_SIZE = 28
 ITEM_WIDTH = 60   # 条目固定基准宽度，流式布局按此宽度折行（对齐 Lucy 4 列）
 H_GAP = 4          # 水平间距
@@ -427,6 +428,7 @@ class TitleBar(QWidget):
 
     minimizeRequested = Signal()
     closeRequested = Signal()
+    themeToggleRequested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -442,6 +444,13 @@ class TitleBar(QWidget):
         layout.addWidget(self.title)
         layout.addStretch(1)
 
+        self.theme_btn = QToolButton()
+        self.theme_btn.setObjectName("titleBtn")
+        self.theme_btn.setFixedSize(30, 26)
+        self.theme_btn.setText("🌙")
+        self.theme_btn.setToolTip("切换浅色 / 深色外观")
+        self.theme_btn.clicked.connect(self.themeToggleRequested)
+
         self.min_btn = QToolButton()
         self.min_btn.setObjectName("titleBtn")
         self.min_btn.setText("—")
@@ -454,8 +463,14 @@ class TitleBar(QWidget):
         self.close_btn.setFixedSize(30, 26)
         self.close_btn.clicked.connect(self.closeRequested)
 
+        layout.addWidget(self.theme_btn)
         layout.addWidget(self.min_btn)
         layout.addWidget(self.close_btn)
+
+    def set_theme_dark(self, dark: bool):
+        """浅色态显示月亮（点进去切深色），深色态显示太阳（点进去切浅色）。"""
+        self.theme_btn.setText("☀" if dark else "🌙")
+        self.theme_btn.setToolTip("切换浅色 / 深色外观")
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -630,6 +645,23 @@ class EStartWindow(QMainWindow):
         self.current_group_id: int | None = None
         self.current_tag_id: int | None = None
         self.group_tag: dict[int, int | None] = {}  # 分组级标签记忆：{ 分组id: 标签id(None=全部) }
+        # 标签记忆跨会话持久化：settings 存 JSON 映射 + 上次所在分组
+        _raw_tag = self.db.get_setting("group_tag", "")
+        if _raw_tag:
+            try:
+                self.group_tag = {
+                    int(k): (None if v is None else int(v))
+                    for k, v in json.loads(_raw_tag).items()
+                }
+            except Exception:
+                self.group_tag = {}
+        self.last_group_id: int | None = None
+        _raw_gid = self.db.get_setting("last_group_id", "")
+        if _raw_gid:
+            try:
+                self.last_group_id = int(_raw_gid)
+            except ValueError:
+                self.last_group_id = None
         self.keyword = ""
         self.multi_select = False
         self.selected: set[int] = set()
@@ -679,6 +711,7 @@ class EStartWindow(QMainWindow):
         self._autohide_timer.start()
 
         self._seed_default_group()
+        self._restore_tag(self.current_group_id)
         self.refresh_groups()
         self.refresh_tags()
 
@@ -689,6 +722,8 @@ class EStartWindow(QMainWindow):
         self.setStyleSheet(qss)
         # 应用级同步一份，保证弹出的右键菜单 / 子菜单也能继承悬浮高亮样式
         QApplication.instance().setStyleSheet(qss)
+        if hasattr(self, "title_bar"):
+            self.title_bar.set_theme_dark(self.theme_name == "dark")
 
     def _build_ui(self):
         self.apply_theme()
@@ -704,6 +739,8 @@ class EStartWindow(QMainWindow):
         self.title_bar = TitleBar()
         self.title_bar.minimizeRequested.connect(self.showMinimized)
         self.title_bar.closeRequested.connect(self.close)
+        self.title_bar.themeToggleRequested.connect(self._toggle_theme_flip)
+        self.title_bar.set_theme_dark(self.theme_name == "dark")
         root.addWidget(self.title_bar)
 
         # 顶部工具条：第一行搜索 + 设置；第二行常规操作居左，「多选 / 方案」联动居右成组
@@ -942,7 +979,8 @@ class EStartWindow(QMainWindow):
     def _seed_default_group(self):
         groups = self.db.list_groups()
         if groups:
-            self.current_group_id = groups[0]["id"]
+            valid = [g for g in groups if g["id"] == self.last_group_id]
+            self.current_group_id = valid[0]["id"] if valid else groups[0]["id"]
         else:
             self.current_group_id = self.db.add_group("常用软件")
 
@@ -1365,6 +1403,7 @@ class EStartWindow(QMainWindow):
         dlg = QDialog(self)
         dlg.setWindowTitle("编辑方案" if editing else "新建方案")
         dlg.setMinimumWidth(400)
+        dlg.setMinimumHeight(420)
         lay = QVBoxLayout(dlg)
         lay.setSpacing(8)
 
@@ -1474,6 +1513,15 @@ class EStartWindow(QMainWindow):
         """记录当前分组选中的标签（None = 全部）。"""
         if self.current_group_id is not None:
             self.group_tag[self.current_group_id] = self.current_tag_id
+            self._persist_group_tag()
+
+    def _persist_group_tag(self):
+        """落库标签记忆映射与上次所在分组（跨会话恢复）。"""
+        self.db.set_setting("group_tag", json.dumps(
+            {str(k): v for k, v in self.group_tag.items()}))
+        self.db.set_setting(
+            "last_group_id",
+            str(self.current_group_id) if self.current_group_id is not None else "")
 
     def _restore_tag(self, group_id):
         """切到分组时恢复其上次选中的标签，无效则回到「全部」。"""
@@ -1485,6 +1533,7 @@ class EStartWindow(QMainWindow):
             return
         self.current_group_id = self.group_bar.tabData(index)
         self._restore_tag(self.current_group_id)
+        self._persist_group_tag()
         self.refresh_tags()
 
     def _on_tag_changed(self, current, _previous):
@@ -2046,6 +2095,12 @@ class EStartWindow(QMainWindow):
         self.db.set_setting("theme", self.theme_name)
         self.apply_theme()
 
+    def _toggle_theme_flip(self):
+        """标题栏快捷按钮：在浅色 / 深色之间直接翻转。"""
+        self.theme_name = "light" if self.theme_name == "dark" else "dark"
+        self.db.set_setting("theme", self.theme_name)
+        self.apply_theme()
+
     def _group_menu(self, pos: QPoint):
         tab = self.group_bar.tabAt(pos)
         menu = QMenu(self)
@@ -2097,6 +2152,7 @@ class EStartWindow(QMainWindow):
             return
         self.db.delete_group(gid)
         self.group_tag.pop(gid, None)
+        self._persist_group_tag()
         groups = self.db.list_groups()
         self.current_group_id = groups[0]["id"] if groups else None
         self._restore_tag(self.current_group_id)
@@ -2162,6 +2218,7 @@ class EStartWindow(QMainWindow):
         self.db.delete_tag(tid)
         for k in [k for k, v in self.group_tag.items() if v == tid]:
             self.group_tag.pop(k, None)
+        self._persist_group_tag()
         self.current_tag_id = None
         self.refresh_tags()
         self.refresh_links()
