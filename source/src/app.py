@@ -811,11 +811,11 @@ class EStartWindow(QMainWindow):
         QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width:0; border:0; background:transparent; }}
         QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background:transparent; }}
         QToolButton {{ color:{t['fg']}; }}
-        #itemName {{ color:{t['fg']}; font-size:10px; }}
+        #itemName {{ color:{t['fg']}; font-size:10px; background:transparent; }}
         QToolButton#itemIcon {{ background:{t['card']}; border:1px solid {t['line']};
             border-radius:10px; }}
         QToolButton#itemIcon:hover {{ background:{t['nav_hover']}; }}
-        #itemCount {{ color:{t['fg_dim']}; font-size:10px; }}
+        #itemCount {{ color:{t['fg_dim']}; font-size:10px; background:transparent; }}
         QWidget#itemWidget {{ background:transparent; border:1.5px solid transparent;
             border-radius:10px; }}
         QWidget#itemWidget:hover {{ background:{t['nav_hover']}; }}
@@ -836,7 +836,7 @@ class EStartWindow(QMainWindow):
         QWidget#batchCard:hover {{ border-color:{t['border']}; }}
         QLabel#batchName {{ color:{t['fg']}; font-size:12px; font-weight:600; }}
         QLabel#batchMeta {{ color:{t['fg_dim']}; font-size:11px; }}
-        QWidget#checkedItem, QWidget#listRowChecked {{ background:{t['accent_tint']};
+        QWidget#checkedItem, QWidget#listRowChecked {{ background:{t['checked_tint']};
             border:1.5px solid {t['accent']}; border-radius:10px; }}
         QLabel#checkBadge {{ background:{t['card']}; border:1.5px solid {t['border']};
             border-radius:5px; font-size:11px; }}
