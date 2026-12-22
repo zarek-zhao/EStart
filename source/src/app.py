@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem, QMainWindow, QMenu, QGridLayout, QWidget, QScrollArea,
     QTabBar, QToolButton, QHBoxLayout, QVBoxLayout, QMessageBox, QSizePolicy,
     QLayout, QWidgetItem, QSystemTrayIcon, QDialog, QFormLayout, QCheckBox,
-    QColorDialog, QFrame,
+    QColorDialog, QFrame, QRubberBand,
 )
 
 from database import Database
@@ -280,6 +280,57 @@ class ItemWidget(QWidget):
 
     def contextMenuEvent(self, event):
         self.contextMenu.emit(self.row, event.globalPos())
+
+
+# ---------------------------------------------------------------- 条目容器（拉框多选）
+class SelectionHost(QWidget):
+    """条目网格容器：空白处左键拖出选框，松开后按矩形相交命中条目卡片。"""
+    selection_finished = Signal(list)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._origin = QPoint()
+        self._rubber: QRubberBand | None = None
+        self._rubbing = False
+
+    def _hit_rect(self, card: ItemWidget) -> QRect:
+        top = self.mapFrom(card.parentWidget(), card.geometry().topLeft())
+        return QRect(top, card.size())
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._origin = event.position().toPoint()
+            self._rubbing = True
+            self._rubber = QRubberBand(QRubberBand.Shape.Rectangle, self)
+            self._rubber.setStyleSheet(
+                "QRubberBand{background:rgba(99,102,241,0.12);"
+                "border:1px dashed #6366f1;border-radius:4px;}")
+            self._rubber.setGeometry(QRect(self._origin, QSize(1, 1)))
+            self._rubber.show()
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._rubbing and self._rubber is not None:
+            self._rubber.setGeometry(
+                QRect(self._origin, event.position().toPoint()).normalized())
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self._rubbing and event.button() == Qt.LeftButton:
+            self._rubbing = False
+            rect = QRect(self._origin, event.position().toPoint()).normalized()
+            if self._rubber is not None:
+                self._rubber.hide()
+                self._rubber.deleteLater()
+                self._rubber = None
+            # 单击（位移 <4px）不视为框选
+            if rect.width() < 4 and rect.height() < 4:
+                super().mouseReleaseEvent(event)
+                return
+            hits = [c.row["id"] for c in self.findChildren(ItemWidget)
+                    if rect.intersects(self._hit_rect(c))]
+            self.selection_finished.emit(hits)
+        super().mouseReleaseEvent(event)
 
 
 # ---------------------------------------------------------------- 标题栏
@@ -559,6 +610,10 @@ class EStartWindow(QMainWindow):
         self.batch_save.setText("存为方案")
         self.batch_save.setObjectName("ghostBtn")
         self.batch_save.clicked.connect(self._save_selection_as_batch)
+        self.batch_del = QToolButton()
+        self.batch_del.setText("删除")
+        self.batch_del.setObjectName("dangerBtn")
+        self.batch_del.clicked.connect(self._delete_selected)
         self.batch_cancel = QToolButton()
         self.batch_cancel.setText("取消")
         self.batch_cancel.setObjectName("ghostBtn")
@@ -567,6 +622,7 @@ class EStartWindow(QMainWindow):
         bar.addStretch(1)
         bar.addWidget(self.batch_run)
         bar.addWidget(self.batch_save)
+        bar.addWidget(self.batch_del)
         bar.addWidget(self.batch_cancel)
         self.batch_bar.hide()
 
@@ -606,13 +662,14 @@ class EStartWindow(QMainWindow):
         scroll.setWidgetResizable(True)
         scroll.setObjectName("scroll")
         self.scroll = scroll
-        self.grid_host = QWidget()
+        self.grid_host = SelectionHost()
         self.main_layout = QVBoxLayout(self.grid_host)
         self.main_layout.setContentsMargins(0, 0, 0, 0)
         self.main_layout.setSpacing(0)
         self.grid = None
         self.grid_host.setContextMenuPolicy(Qt.CustomContextMenu)
         self.grid_host.customContextMenuRequested.connect(self._empty_menu)
+        self.grid_host.selection_finished.connect(self._on_box_select)
         scroll.setWidget(self.grid_host)
         right.addWidget(scroll, 1)
         main.addLayout(right, 1)
@@ -838,6 +895,7 @@ class EStartWindow(QMainWindow):
         self.batch_count.setText(f"已选 {len(self.selected)} 项")
         self.batch_run.setEnabled(bool(self.selected))
         self.batch_save.setEnabled(bool(self.selected))
+        self.batch_del.setEnabled(bool(self.selected))
 
     def _run_selected(self):
         self._run_links(list(self.selected))
@@ -863,6 +921,50 @@ class EStartWindow(QMainWindow):
             self.status.setText("请先勾选条目")
             return
         self._open_batch_editor(None, preselect=list(self.selected))
+
+    def _delete_selected(self):
+        if not self.selected:
+            return
+        ret = QMessageBox.question(
+            self, APP_NAME,
+            f"删除选中的 {len(self.selected)} 个快捷方式？",
+            QMessageBox.Yes | QMessageBox.No)
+        if ret != QMessageBox.Yes:
+            return
+        for lid in list(self.selected):
+            self.db.delete_link(lid)
+        self.selected.clear()
+        self._exit_multi()
+        self.status.setText("已删除所选快捷方式")
+
+    def _on_box_select(self, ids: list[int]):
+        if not ids:
+            return
+        self.multi_select = True
+        self.selected = set(ids)
+        self.multi_btn.setText("✓ 退出多选")
+        self._sync_batch_bar()
+        self.refresh_links()
+        self.status.setText(f"已框选 {len(ids)} 项")
+
+    def _clear_all_links(self):
+        total = len(self.db.list_links())
+        if total == 0:
+            self.status.setText("当前没有快捷方式")
+            return
+        ret = QMessageBox.question(
+            self, APP_NAME,
+            f"清空全部 {total} 个快捷方式？\n（分组、标签与方案保留）",
+            QMessageBox.Yes | QMessageBox.No)
+        if ret != QMessageBox.Yes:
+            return
+        self.db.clear_links()
+        self.selected.clear()
+        self.multi_select = False
+        self.multi_btn.setText("☑ 多选")
+        self._sync_batch_bar()
+        self.refresh_links()
+        self.status.setText("已清空全部快捷方式")
 
     # ------------------------------------------------------------ 方案（批量启动组）
     def _group_name(self, gid) -> str:
@@ -1688,6 +1790,9 @@ class EStartWindow(QMainWindow):
         act_tray.triggered.connect(self._toggle_tray)
 
         menu.addSeparator()
+        act_clear = menu.addAction("清空全部快捷方式")
+        act_clear.triggered.connect(self._clear_all_links)
+
         act_dark = menu.addAction("深色外观")
         act_dark.setCheckable(True)
         act_dark.setChecked(self.theme_name == "dark")

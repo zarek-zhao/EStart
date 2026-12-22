@@ -10,7 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
 sys.path.insert(0, os.path.abspath(SRC))
 
-from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox, QLabel
 from app import EStartWindow
 
 ok, fail = 0, []
@@ -41,7 +41,7 @@ check("新建分组数量 +1", after == before + 1, f"{before}->{after}")
 new_row = [g for g in win.db.list_groups() if g["name"] == "场景甲"]
 check("新组已落库", len(new_row) == 1)
 check("当前选中新组", win.current_group_id == new_row[0]["id"])
-hint_found = any(w.objectName() == "emptyHint" for w in win.grid_host.findChildren(type(win.grid_host)))
+hint_found = any(w.objectName() == "emptyHint" for w in win.grid_host.findChildren(QLabel))
 check("空分组显示占位提示", hint_found)
 
 # 2. 重名拦截：再输入同名，数量不应增加

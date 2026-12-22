@@ -68,6 +68,12 @@ check("删除标签", len(db.list_tags(gid)) == 0)
 db.delete_link(lid)
 check("删除条目", len(db.list_links(group_id=gid)) == 0)
 
+# 清空全部条目（分组保留）
+g_before = len(db.list_groups())
+db.clear_links()
+check("清空全部条目", len(db.list_links()) == 0)
+check("清空后分组保留", len(db.list_groups()) == g_before)
+
 # 类型判定
 check("判定文件夹", icons.guess_kind(r"C:\Windows") == "folder")
 check("判定文件", icons.guess_kind(r"C:\Windows\notepad.exe") == "file")

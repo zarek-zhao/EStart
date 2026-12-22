@@ -229,6 +229,11 @@ class Database:
         self.conn.execute("DELETE FROM links WHERE id=?", (link_id,))
         self.conn.commit()
 
+    def clear_links(self):
+        """删除全部快捷方式（分组 / 标签 / 方案保留；方案成员由外键级联清理）。"""
+        self.conn.execute("DELETE FROM links")
+        self.conn.commit()
+
     def duplicate_link(self, link_id: int) -> int:
         row = self.conn.execute("SELECT * FROM links WHERE id=?", (link_id,)).fetchone()
         if not row:
