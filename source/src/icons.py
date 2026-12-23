@@ -32,7 +32,7 @@ def resolve_shortcut(lnk_path: str) -> Tuple[str, str, str, str]:
     """解析 .lnk 快捷方式。
 
     返回 (target_path, arguments, icon_location, description)。
-    解析失败时 target 退回 lnk 自身路径。
+    COM 未解析出目标（快捷方式失效 / 损坏）时退回 lnk 自身路径并清空附带元数据。
     """
     target, args, icon_loc, desc = "", "", "", ""
     try:
@@ -45,8 +45,32 @@ def resolve_shortcut(lnk_path: str) -> Tuple[str, str, str, str]:
     except Exception:
         pass
     if not target:
-        target = lnk_path
+        return lnk_path, "", "", ""
+    # 清洗只剩索引、没有路径的无效图标位置（如 ",0"）
+    loc_path, _idx = split_icon_location(icon_loc)
+    if not loc_path:
+        icon_loc = ""
     return target, args, icon_loc, desc
+
+
+def resolve_url_file(url_path: str) -> Tuple[str, str]:
+    """解析 .url 网页快捷方式（INI 文本），返回 (url, 备注)。"""
+    try:
+        with open(url_path, "r", encoding="utf-8", errors="ignore") as f:
+            text = f.read()
+        m = re.search(r"^\s*URL\s*=\s*(.+?)\s*$", text, re.M | re.I)
+        return (m.group(1).strip(), "") if m else ("", "")
+    except Exception:
+        return "", ""
+
+
+def is_broken(kind: str, target: str) -> bool:
+    """本地文件 / 文件夹目标是否已不存在；网址 / 系统入口不做本地存在性校验。"""
+    if not target:
+        return True
+    if kind in ("url", "system"):
+        return False
+    return not os.path.exists(target)
 
 
 def split_icon_location(icon_location: str) -> Tuple[str, int]:
@@ -101,8 +125,27 @@ def _resolve_target(target: str) -> str:
     return found or target
 
 
-def icon_for(target: str, kind: str, icon_location: str = "") -> QIcon:
-    """取条目图标。优先本地 ico / 真实文件图标，取不到用兜底。"""
+def broken_icon() -> QIcon:
+    """失效条目图标：灰色圆角底 + 断开的链条，清晰可辨。"""
+    pix = QPixmap(48, 48)
+    pix.fill(Qt.transparent)
+    from PySide6.QtGui import QPainter, QColor, QPen
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setBrush(QColor("#c2c8d1"))
+    p.setPen(Qt.NoPen)
+    p.drawRoundedRect(6, 6, 36, 36, 10, 10)
+    p.setPen(QPen(QColor("#ffffff"), 3, Qt.SolidLine, Qt.RoundCap))
+    p.drawLine(15, 24, 21, 24)
+    p.drawLine(27, 24, 33, 24)
+    p.end()
+    return QIcon(pix)
+
+
+def icon_for(target: str, kind: str, icon_location: str = "", broken: bool = False) -> QIcon:
+    """取条目图标。失效条目优先返回失败图标；否则本地 ico / 真实文件图标，兜底字母图标。"""
+    if broken:
+        return broken_icon()
     # shell: 虚拟文件夹（此电脑/控制面板等）用系统计算机图标
     if target.lower().startswith("shell:"):
         return _provider.icon(QFileIconProvider.IconType.Computer)

@@ -165,7 +165,7 @@ class ItemWidget(QWidget):
             lambda: self.clicked.emit(self.row) if self.open_mode == "single" else None)
 
         self.name = QLabel(row["name"])
-        self.name.setObjectName("itemName")
+        self.name.setObjectName("itemNameBroken" if row["broken"] else "itemName")
         self.name.setWordWrap(True)
 
         if mode == "list":
@@ -217,6 +217,8 @@ class ItemWidget(QWidget):
 
     def _tip(self) -> str:
         tip = self.row["name"]
+        if self.row["broken"]:
+            tip += "\n目标已失效，请重新添加或检查路径"
         if self.row["note"]:
             tip += f"\n{self.row['note']}"
         if self.show_count:
@@ -226,7 +228,8 @@ class ItemWidget(QWidget):
         return tip
 
     def _load_icon(self) -> QIcon:
-        return icons.icon_for(self.row["target"], self.row["kind"], self.row["icon_loc"])
+        return icons.icon_for(self.row["target"], self.row["kind"], self.row["icon_loc"],
+                              broken=bool(self.row["broken"]))
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton and not self.multi:
@@ -702,7 +705,15 @@ class EStartWindow(QMainWindow):
         self.topmost = self.db.get_setting("topmost", "0") == "1"
         self.autostart = self.db.get_setting("autostart", "0") == "1"
         self.minimize_to_tray = self.db.get_setting("minimize_to_tray", "1") == "1"
-        self.open_mode = self.db.get_setting("open_mode", "double")
+        self.open_mode = self.db.get_setting("open_mode", "single")
+        if self.open_mode not in ("single", "double"):
+            self.open_mode = "single"
+        # 一次性迁移：上一版默认写入的双击打开升级为单击；标记后保留用户手动选择
+        if not self.db.get_setting("open_mode_migrated"):
+            if self.open_mode == "double":
+                self.open_mode = "single"
+                self.db.set_setting("open_mode", self.open_mode)
+            self.db.set_setting("open_mode_migrated", "1")
         self.hotkey = self.db.get_setting("hotkey", DEFAULT_HOTKEY)
 
         self._hidden_by_autohide = False
@@ -737,6 +748,7 @@ class EStartWindow(QMainWindow):
 
         self._seed_default_group()
         self._restore_tag(self.current_group_id)
+        self._migrate_legacy_links()
         self.refresh_groups()
         self.refresh_tags()
 
@@ -966,6 +978,7 @@ class EStartWindow(QMainWindow):
         QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background:transparent; }}
         QToolButton {{ color:{t['fg']}; }}
         #itemName {{ color:{t['fg']}; font-size:10px; background:transparent; }}
+        #itemNameBroken {{ color:{t['fg_dim']}; font-size:10px; background:transparent; }}
         QToolButton#itemIcon {{ background:{t['card']}; border:1px solid {t['line']};
             border-radius:10px; }}
         QToolButton#itemIcon:hover {{ background:{t['nav_hover']}; }}
@@ -1158,8 +1171,11 @@ class EStartWindow(QMainWindow):
         if not rows:
             self.status.setText("没有可启动的条目")
             return
-        ok = fail = 0
+        ok = fail = skipped = 0
         for r in rows:
+            if r["broken"]:
+                skipped += 1
+                continue
             try:
                 launcher.open_link(r)
                 self.db.bump_hit(r["id"])
@@ -1167,7 +1183,12 @@ class EStartWindow(QMainWindow):
             except Exception:
                 fail += 1
         self.refresh_links()
-        self.status.setText(f"已启动 {ok} 个" + (f"，失败 {fail} 个" if fail else ""))
+        msg = f"已启动 {ok} 个"
+        if fail:
+            msg += f"，失败 {fail} 个"
+        if skipped:
+            msg += f"，跳过失效 {skipped} 个"
+        self.status.setText(msg)
 
     def _save_selection_as_batch(self):
         if not self.selected:
@@ -1623,6 +1644,38 @@ class EStartWindow(QMainWindow):
             self.add_links_from_paths(paths)
             event.acceptProposedAction()
 
+    def _migrate_legacy_links(self):
+        """启动批量体检：历史 .lnk/.url 条目展开到真实目标；本地条目校验失效状态。"""
+        try:
+            for row in self.db.list_links():
+                target = (row["target"] or "").strip()
+                ext = os.path.splitext(target)[1].lower()
+                fields: dict = {}
+                if ext == ".lnk":
+                    t, args, icon_loc, desc = icons.resolve_shortcut(target)
+                    fields["target"] = t
+                    fields["args"] = args
+                    fields["icon_loc"] = icon_loc
+                    fields["kind"] = icons.guess_kind(t) if t else row["kind"]
+                    if desc:
+                        fields["note"] = desc
+                    fields["broken"] = int(icons.is_broken(fields["kind"], t))
+                elif ext == ".url":
+                    t, _ = icons.resolve_url_file(target)
+                    if t:
+                        fields["target"] = t
+                        fields["kind"] = "url"
+                        fields["broken"] = 0
+                else:
+                    broken = int(icons.is_broken(row["kind"], target))
+                    if broken != int(row["broken"]):
+                        fields["broken"] = broken
+                if fields:
+                    self.db.update_link(row["id"], commit_now=False, **fields)
+            self.db.conn.commit()
+        except Exception:
+            self.db.conn.rollback()
+
     def add_links_from_paths(self, paths: list[str]):
         if self.current_group_id is None:
             self.current_group_id = self.db.add_group("常用软件")
@@ -1643,6 +1696,12 @@ class EStartWindow(QMainWindow):
                     kind = icons.guess_kind(target) if target else "file"
                     name = os.path.splitext(os.path.basename(path))[0]
                     note = desc
+                elif ext == ".url":
+                    target, _desc = icons.resolve_url_file(path)
+                    kind = "url"
+                    name = os.path.splitext(os.path.basename(path))[0]
+                    if not target:
+                        target, kind = path, "file"
                 elif path.lower().startswith(("http://", "https://")):
                     kind, target, args, name = "url", path, "", self._url_display_name(path)
                 elif os.path.isdir(path):
@@ -1651,9 +1710,10 @@ class EStartWindow(QMainWindow):
                     kind, target, args = "file", path, ""
                     name = os.path.splitext(os.path.basename(path))[0]
 
+                broken = int(icons.is_broken(kind, target))
                 self.db.add_link(self.current_group_id, name, kind, target, args,
                                  tag_id=self.current_tag_id, note=note,
-                                 icon_loc=icon_loc, commit_now=False)
+                                 icon_loc=icon_loc, broken=broken, commit_now=False)
                 added += 1
             self.db.conn.commit()
         except Exception:
@@ -1667,6 +1727,9 @@ class EStartWindow(QMainWindow):
 
     # ------------------------------------------------------------ 启动
     def open_item(self, row):
+        if row["broken"]:
+            self.status.setText(f"「{row['name']}」目标已失效，请重新添加或检查路径")
+            return
         try:
             launcher.open_link(row)
             self.db.bump_hit(row["id"])
@@ -2355,13 +2418,16 @@ class EStartWindow(QMainWindow):
 
         if dlg.exec() != QDialog.Accepted:
             return
+        new_target = target.text().strip() or row["target"]
+        new_broken = int(icons.is_broken(row["kind"], new_target))
         self.db.update_link(
             row["id"],
             name=name.text().strip() or row["name"],
-            target=target.text().strip() or row["target"],
+            target=new_target,
             args=args.text().strip(),
             workdir=workdir.text().strip(),
             note=note.text().strip(),
+            broken=new_broken,
             is_admin=1 if admin.isChecked() else 0,
             hotkey=hotkey.text().strip(),
             color=getattr(dlg, "_picked_color", current_color),
