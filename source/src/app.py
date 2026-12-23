@@ -31,7 +31,7 @@ import launcher
 from theme import THEME_LIGHT, THEME_DARK
 
 APP_NAME = "EStart"
-APP_VERSION = "v0.3.4"
+APP_VERSION = "v0.3.5"
 ICON_SIZE = 28
 ITEM_WIDTH = 60   # 条目固定基准宽度，流式布局按此宽度折行（对齐 Lucy 4 列）
 H_GAP = 4          # 水平间距
